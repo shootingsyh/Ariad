@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 
@@ -50,17 +50,66 @@ function candidateTestsForArtifact(rel) {
   return [local, parentLevel].filter(Boolean);
 }
 
+// Every leaf CI test inside one directory's __tests__ folder. The
+// locality contract covers an artifact's own directory and its immediate
+// parent directory - ALL of their leaf CIs, not only the file whose name
+// derives from the artifact: a name-derived enumeration silently never
+// ran sibling guards (SRPG battle.gd never selected
+// battle_legend_compact__test.gd), which made the regression pass claim
+// coverage it did not have.
+function dirTestFiles(workspace, dirRel) {
+  const testsDir = dirRel === '.' ? '__tests__' : join(dirRel, '__tests__');
+  let entries = [];
+  try {
+    entries = readdirSync(resolve(workspace, testsDir), { withFileTypes: true });
+  } catch { return []; }
+  return entries
+    .filter(entry => entry.isFile() && entry.name.endsWith('__test.gd'))
+    .map(entry => normalizeRel(join(testsDir, entry.name)))
+    .sort();
+}
+
+// Project-pinned CI selection for guards no locality rule can reach - a
+// semantic guard test that lives in a different directory than the
+// artifact it protects (SRPG: a manifest under assets/ guarded by a test
+// under scripts/). The project records them in
+// .ariad/regression-pins.json, either as { "pins": { "<artifact>":
+// ["<test>", ...] } } or as the bare artifact->tests map. Pins merge
+// into the artifact's candidates; a pinned file that does not exist is
+// reported on the artifact's entry instead of silently dropped.
+function regressionPins(workspace) {
+  const path = join(workspace, '.ariad', 'regression-pins.json');
+  if (!existsSync(path)) return new Map();
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8'));
+    const pins = parsed?.pins && typeof parsed.pins === 'object' ? parsed.pins : parsed;
+    const map = new Map();
+    for (const [artifact, tests] of Object.entries(pins ?? {})) {
+      if (Array.isArray(tests)) map.set(normalizeRel(artifact), tests.map(normalizeRel));
+    }
+    return map;
+  } catch { return new Map(); }
+}
+
 export function discoverCiTests({ workspace, changedFiles = null }) {
   const artifacts = changedFiles ?? changedArtifacts(workspace);
+  const pins = regressionPins(workspace);
   const tests = [];
   const coverageGaps = [];
   const byArtifact = [];
   for (const rel of artifacts) {
-    const candidates = candidateTestsForArtifact(rel);
+    const dir = dirname(rel);
+    const enumerated = [
+      ...dirTestFiles(workspace, dir),
+      ...(dir === '.' ? [] : dirTestFiles(workspace, dirname(dir))),
+    ];
+    const pinned = pins.get(rel) ?? [];
+    const candidates = uniq([...candidateTestsForArtifact(rel), ...enumerated, ...pinned]);
     const existing = candidates.filter(test => existsSync(resolve(workspace, test)));
+    const pinsMissing = pinned.filter(test => !existsSync(resolve(workspace, test)));
     tests.push(...existing);
     if (existing.length === 0) coverageGaps.push(rel);
-    byArtifact.push({ artifact: rel, candidates, selected: existing });
+    byArtifact.push({ artifact: rel, candidates, selected: existing, ...(pinsMissing.length ? { pinsMissing } : {}) });
   }
   return { artifacts, tests: uniq(tests), coverageGaps, byArtifact };
 }

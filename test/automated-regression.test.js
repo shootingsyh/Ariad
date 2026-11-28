@@ -13,7 +13,7 @@ function initRepo(root) {
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root });
 }
 
-test('two-level locality discovery selects only exact leaf and parent-folder CI tests', () => {
+test('two-level locality discovery selects every leaf CI in the artifact and parent directories', () => {
   const root = mkdtempSync(join(tmpdir(), 'ariad-regression-discovery-'));
   initRepo(root);
   mkdirSync(join(root, 'scripts', 'policies', '__tests__'), { recursive: true });
@@ -30,15 +30,19 @@ test('two-level locality discovery selects only exact leaf and parent-folder CI 
 
   const found = discoverCiTests({ workspace: root });
   assert.deepEqual(found.artifacts, ['scripts/policies/retreat_policy.gd']);
+  // Own directory AND parent directory, in full: the sibling leaf CI is
+  // selected alongside the name-derived leaf and folder tests. The
+  // grandparent directory (root __tests__) stays out of scope.
   assert.deepEqual(found.tests, [
     'scripts/policies/__tests__/retreat_policy__test.gd',
     'scripts/__tests__/policies__test.gd',
+    'scripts/policies/__tests__/sibling__test.gd',
   ]);
   assert.deepEqual(found.coverageGaps, []);
 });
 
-test('locality discovery reports a coverage gap instead of climbing or scanning siblings', () => {
-  const root = mkdtempSync(join(tmpdir(), 'ariad-regression-gap-'));
+test('locality discovery selects a sibling leaf CI from the artifact own directory', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ariad-regression-sibling-'));
   initRepo(root);
   mkdirSync(join(root, 'data', 'maps', '__tests__'), { recursive: true });
   mkdirSync(join(root, '__tests__'), { recursive: true });
@@ -50,8 +54,43 @@ test('locality discovery reports a coverage gap instead of climbing or scanning 
   writeFileSync(join(root, 'data', 'maps', 'ch06.json'), '{"changed":true}\n');
 
   const found = discoverCiTests({ workspace: root });
+  assert.deepEqual(found.tests, ['data/maps/__tests__/ch05__test.gd']);
+  assert.deepEqual(found.coverageGaps, []);
+});
+
+test('locality discovery reports a coverage gap when neither locality directory has leaf CIs', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ariad-regression-gap-'));
+  initRepo(root);
+  mkdirSync(join(root, 'data', 'maps'), { recursive: true });
+  writeFileSync(join(root, 'data', 'maps', 'ch06.json'), '{}\n');
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'base'], { cwd: root });
+  writeFileSync(join(root, 'data', 'maps', 'ch06.json'), '{"changed":true}\n');
+
+  const found = discoverCiTests({ workspace: root });
   assert.deepEqual(found.tests, []);
   assert.deepEqual(found.coverageGaps, ['data/maps/ch06.json']);
+});
+
+test('project-pinned cross-directory guards merge into selection and missing pins are reported', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ariad-regression-pins-'));
+  mkdirSync(join(root, 'assets', 'art', 'manifest'), { recursive: true });
+  mkdirSync(join(root, 'scripts', 'battle', '__tests__'), { recursive: true });
+  mkdirSync(join(root, '.ariad'), { recursive: true });
+  writeFileSync(join(root, 'scripts', 'battle', '__tests__', 'props_guard__test.gd'), '# guard\n');
+  writeFileSync(join(root, '.ariad', 'regression-pins.json'), JSON.stringify({
+    pins: {
+      'assets/art/manifest/props.json': [
+        'scripts/battle/__tests__/props_guard__test.gd',
+        'scripts/battle/__tests__/missing__test.gd',
+      ],
+    },
+  }));
+
+  const found = discoverCiTests({ workspace: root, changedFiles: ['assets/art/manifest/props.json'] });
+  assert.deepEqual(found.tests, ['scripts/battle/__tests__/props_guard__test.gd']);
+  assert.deepEqual(found.coverageGaps, []);
+  assert.deepEqual(found.byArtifact[0].pinsMissing, ['scripts/battle/__tests__/missing__test.gd']);
 });
 
 test('runner persists two-level CI report', () => {
