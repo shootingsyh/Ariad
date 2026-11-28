@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -124,5 +124,31 @@ test('managed bash sweeper: reaps orphans of dead registries, spares live ones',
     live.dispose();
     await waitUntilDead(liveRecord.pid).catch(() => {});
     try { process.kill(orphan.pid, 'SIGKILL'); } catch { /* gone */ }
+  }
+});
+
+
+test('shell functions with per-argument redirect targets write every file', async () => {
+  // Regression guard for the SRPG tester incident (2026-11-27): a batch
+  // command defining a function and redirecting each run to "$E/$1.log"
+  // was reported to land only one misnamed file. The managed shell must
+  // pass the command to bash verbatim - every redirect target appears.
+  const workspace = tempWorkspace();
+  const registry = createManagedBashRegistry({ workspace });
+  try {
+    const logs = join(workspace, 'logs');
+    const command = [
+      `mkdir -p ${logs}`,
+      `run() { python3 -c 'import json; print(json.dumps({"n": 1}))' > "${logs}/$1.log" 2>&1; tail -1 "${logs}/$1.log"; }`,
+      'for i in WP-01 WP-02 WP-03; do run $i; done',
+    ].join('; ');
+    const record = registry.start(command);
+    const outcome = await waitForExitOrInterval(record, 30_000);
+    assert.equal(outcome, 'exited');
+    assert.equal(record.exit?.code, 0);
+    assert.deepEqual(readdirSync(logs).sort(), ['WP-01.log', 'WP-02.log', 'WP-03.log']);
+    assert.equal(readFileSync(join(logs, 'WP-02.log'), 'utf8').trim(), '{"n": 1}');
+  } finally {
+    registry.dispose();
   }
 });

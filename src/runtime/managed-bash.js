@@ -228,6 +228,7 @@ const BASH_DESCRIPTION = [
   'A command still running at the check interval is NOT killed: this call returns a STILL_RUNNING receipt with a handle, elapsed time and the latest output, and you decide — call bash_wait to keep waiting on it, or bash_kill to terminate it. Never re-issue the same command while a handle for it is running.',
   'Pass timeout (seconds) only when a command has a real deadline: it then runs in direct mode and is killed when the deadline passes.',
   'Commands run non-interactively with stdin closed; do not start servers or anything that waits for input.',
+  'Each call runs in a fresh shell process: environment variables, shell functions and the working directory do not carry over between calls, so define and use them inside the same command that needs them.',
 ].join(' ');
 
 export function registerManagedBashTools(pi, { workspace, checkIntervalMs = DEFAULT_CHECK_INTERVAL_MS } = {}) {
