@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { VersionedStore } from '../src/v2/versioned-store.js';
-import { persistPlanningState } from '../src/v2/planning-persistence.js';
+import { persistPlanningState, SNAPSHOT_GIT_SIZE_CAP_BYTES } from '../src/v2/planning-persistence.js';
 import { promoteVersionedDraft } from '../src/v2/versioned-promotion.js';
 
 function makeStore(workspace) {
@@ -94,4 +94,28 @@ test('spec export leaves tasks without criteria untouched (no AC-ID key)', () =>
   assert.equal(exported.tasks.length, 1);
   assert.equal('acceptanceCriterionIds' in exported.tasks[0], false);
   vs.close();
+});
+
+
+test('persistPlanningState keeps an oversized snapshot on disk but never stages it', () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'ariad-persist-cap-'));
+  execFileSync('git', ['init', '-q'], { cwd: workspace });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: workspace });
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: workspace });
+  const fakeDb = {
+    exec(sql) {
+      const m = /VACUUM INTO '(.+)'/.exec(sql);
+      assert.ok(m, 'expected a VACUUM INTO statement');
+      const fd = openSync(m[1].replace(/''/g, "'"), 'w');
+      ftruncateSync(fd, SNAPSHOT_GIT_SIZE_CAP_BYTES + 1);
+      closeSync(fd);
+    },
+  };
+  const res = persistPlanningState({ workspace, db: fakeDb, versionedStore: null, node: 'promotion' });
+  assert.ok(res.snapshot?.endsWith('.db'));
+  assert.ok(existsSync(join(workspace, res.snapshot)));
+  assert.equal(res.snapshotNotStaged?.bytes, SNAPSHOT_GIT_SIZE_CAP_BYTES + 1);
+  assert.equal(res.git.committed, false);
+  const status = execFileSync('git', ['status', '--porcelain'], { cwd: workspace, encoding: 'utf8' });
+  assert.ok(!status.split('\n').some(line => line.startsWith('A ') && line.includes('snapshots')), status);
 });

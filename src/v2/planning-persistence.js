@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { acceptanceCriterionIds, normalizeAcceptanceCriteria } from './acceptance.js';
 
@@ -18,6 +18,14 @@ import { acceptanceCriterionIds, normalizeAcceptanceCriteria } from './acceptanc
 // Every step is best-effort: a snapshot/export/git failure is reported
 // in the result and logged, never allowed to block the planning flow
 // it rides on.
+
+// Snapshots ride into the project repo, and GitHub rejects any file
+// over 100MB at push time - one oversized snapshot commit wedges every
+// later push, not just its own (SRPG, 2026-11-23: state-promotion
+// snapshots of ~100-103MB blocked the remote outright). A snapshot
+// past the cap below is kept on disk as a local backup but never
+// staged, and the skip is reported on the result.
+export const SNAPSHOT_GIT_SIZE_CAP_BYTES = 95 * 1024 * 1024;
 
 const DOC_PATHS = [
   '.ariad/docs/REQUIREMENTS.md',
@@ -78,7 +86,17 @@ export function persistPlanningState({ workspace, db = null, versionedStore = nu
       const file = join(dir, `state-${node}-${stampOf(now)}.db`);
       db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
       result.snapshot = relative(workspace, file);
-      relPaths.push(result.snapshot);
+      const snapshotBytes = statSync(file).size;
+      if (snapshotBytes > SNAPSHOT_GIT_SIZE_CAP_BYTES) {
+        result.snapshotNotStaged = {
+          path: result.snapshot,
+          bytes: snapshotBytes,
+          capBytes: SNAPSHOT_GIT_SIZE_CAP_BYTES,
+          reason: 'snapshot exceeds the size cap for repo-tracked files; kept on disk only, not staged',
+        };
+      } else {
+        relPaths.push(result.snapshot);
+      }
     } catch (e) {
       result.errors.push(`snapshot failed: ${e?.message ?? e}`);
     }
