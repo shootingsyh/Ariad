@@ -185,7 +185,15 @@ export class V2Supervisor {
       // parks the task in a cooldown instead of burning the failure
       // ladder; see transient-provider-failure.js for the rationale.
       const transient = isTransientProviderFailure(failure);
-      const consumeAttempt = transient ? false : status?.consumeAttempt !== false;
+      // A restart orphan is the platform losing the run (daemon restart,
+      // vanished run record - PI_RUN_NOT_FOUND), not the task or the
+      // provider failing, so it must not consume an attempt either: in
+      // the 2026-11-22/25 daemon crash clusters, healthy SRPG tasks
+      // burned their failure ladders on repeated orphan losses and
+      // blocked. Unlike a transient outage an orphan redispatches
+      // immediately - the platform is back by definition.
+      const restartOrphan = status?.restartOrphan === true;
+      const consumeAttempt = (transient || restartOrphan) ? false : status?.consumeAttempt !== false;
       const blocked = transient
         ? transientWindowExpired(current)
         : isNonretryableProviderFailure(failure) || (consumeAttempt && systemFailureCount(current) >= 2);
