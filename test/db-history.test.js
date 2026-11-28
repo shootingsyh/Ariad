@@ -178,8 +178,39 @@ test('ensureDbHistoryHook appends the managed block exactly once', () => {
   const content = readFileSync(join(dir, '.git', 'hooks', 'pre-commit'), 'utf8');
   assert.ok(content.startsWith(existing));
   assert.ok(content.includes('project db-capture demo'));
-  assert.ok(content.includes('git add -- .ariad/db-history'));
+  assert.ok(!content.includes('git add -- .ariad/db-history'));
   const second = ensureDbHistoryHook({ workspace: dir, projectId: 'demo', cliFile: '/opt/ariad/cli.js' });
   assert.equal(second.installed, false);
   assert.equal(readFileSync(join(dir, '.git', 'hooks', 'pre-commit'), 'utf8'), content);
+});
+
+test('ensureDbHistoryHook refreshes an outdated managed block in place', () => {
+  const dir = tmp();
+  mkdirSync(join(dir, '.git', 'hooks'), { recursive: true });
+  const hookPath = join(dir, '.git', 'hooks', 'pre-commit');
+  // A hook installed by the pre-2026-11-28 template, which auto-staged
+  // the db-history changeset into every commit.
+  writeFileSync(hookPath, [
+    '#!/bin/bash',
+    'echo legacy gate',
+    '# >>> ariad db-history (managed) >>>',
+    '# Ariad db-history: capture the state.db changeset into this commit.',
+    'node "/opt/ariad/cli.js" project db-capture demo >/dev/null 2>&1 || true',
+    'git add -- .ariad/db-history >/dev/null 2>&1 || true',
+    '# <<< ariad db-history (managed) <<<',
+    'echo after',
+    '',
+  ].join('\n'));
+  const res = ensureDbHistoryHook({ workspace: dir, projectId: 'demo', cliFile: '/opt/ariad/cli.js' });
+  assert.equal(res.installed, true);
+  assert.equal(res.updated, true);
+  const content = readFileSync(hookPath, 'utf8');
+  assert.ok(!content.includes('git add -- .ariad/db-history'));
+  assert.ok(content.includes('project db-capture demo'));
+  assert.ok(content.startsWith('#!/bin/bash\necho legacy gate\n'));
+  assert.ok(content.includes('echo after'));
+  // And the refreshed block is now current: a second run is a no-op.
+  const again = ensureDbHistoryHook({ workspace: dir, projectId: 'demo', cliFile: '/opt/ariad/cli.js' });
+  assert.equal(again.installed, false);
+  assert.equal(readFileSync(hookPath, 'utf8'), content);
 });

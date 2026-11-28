@@ -206,10 +206,14 @@ const HOOK_END = '# <<< ariad db-history (managed) <<<';
 
 // Ensures the project repo's pre-commit hook carries the db-history
 // block: on every project commit, ask the daemon to drain the pending
-// changeset into .ariad/db-history and stage it, so the diff rides
-// along with that very commit. Best-effort by design - the block
-// never blocks a commit, and this installer never rewrites an
-// existing block.
+// changeset into .ariad/db-history on disk. The block deliberately
+// does NOT stage the changeset: an earlier template ran
+// `git add -- .ariad/db-history`, which silently absorbed runtime
+// state into unrelated product commits made by delivery roles (SRPG
+// commit-gate pollution, 2026-11-26). Staging is the committer's own
+// choice. Best-effort by design - the block never blocks a commit -
+// and the installer refreshes an outdated managed block in place so
+// template fixes actually reach existing projects.
 export function ensureDbHistoryHook({ workspace, projectId, cliFile }) {
   const gitDir = join(workspace, '.git');
   if (!existsSync(gitDir)) return { installed: false, reason: 'no .git directory at the workspace root' };
@@ -218,15 +222,26 @@ export function ensureDbHistoryHook({ workspace, projectId, cliFile }) {
   const hookPath = join(hooksDir, 'pre-commit');
   const block = [
     HOOK_BEGIN,
-    '# Ariad db-history: capture the state.db changeset into this commit.',
-    '# Best-effort: never blocks the commit.',
+    '# Ariad db-history: capture the state.db changeset into .ariad/db-history.',
+    '# Best-effort: never blocks the commit. The changeset is captured',
+    '# on disk only - staging it is left to the committer, so unrelated',
+    '# commits never absorb runtime state implicitly.',
     `node ${JSON.stringify(cliFile)} project db-capture ${projectId} >/dev/null 2>&1 || true`,
-    'git add -- .ariad/db-history >/dev/null 2>&1 || true',
     HOOK_END,
     '',
   ].join('\n');
   let current = existsSync(hookPath) ? readFileSync(hookPath, 'utf8') : '#!/bin/bash\n';
-  if (current.includes(HOOK_BEGIN)) return { installed: false, reason: 'already present' };
+  const beginAt = current.indexOf(HOOK_BEGIN);
+  const endAt = beginAt >= 0 ? current.indexOf(HOOK_END, beginAt) : -1;
+  if (beginAt >= 0 && endAt >= 0) {
+    const afterEnd = endAt + HOOK_END.length;
+    if (current.slice(beginAt, afterEnd) === block.replace(/\n$/, '')) {
+      return { installed: false, reason: 'already present' };
+    }
+    writeFileSync(hookPath, current.slice(0, beginAt) + block.replace(/\n$/, '') + current.slice(afterEnd));
+    chmodSync(hookPath, 0o755);
+    return { installed: true, hook: hookPath, updated: true };
+  }
   if (!current.endsWith('\n')) current += '\n';
   writeFileSync(hookPath, current + block);
   chmodSync(hookPath, 0o755);
