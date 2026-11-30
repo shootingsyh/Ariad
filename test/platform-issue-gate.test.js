@@ -133,3 +133,26 @@ test('the scheduler never dispatches a pending human gate', async () => {
     assert.equal(store.getTask(gate.id).state, 'NEEDS_HUMAN');
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+
+test('createIssue dedupes a fingerprint given as an existing issue id (no doubled prefix)', () => {
+  const { dir, store } = makeStore();
+  try {
+    const first = platformIssue(store, 'plat-dedup');
+    assert.equal(first.id, 'issue:P:plat-dedup');
+    const again = store.createIssue({
+      projectId: 'P',
+      source: { kind: 'internal-role', ref: 't-2:tester' },
+      sourceTaskId: 't-2',
+      reportedBy: 'tester',
+      title: 'spec export drops criteria (repeat report)',
+      description: 'same defect reported again with the issue id as fingerprint',
+      fingerprint: 'issue:P:plat-dedup',
+      target: 'platform',
+    });
+    assert.equal(again.id, 'issue:P:plat-dedup');
+    assert.equal(store.listIssues('P').length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

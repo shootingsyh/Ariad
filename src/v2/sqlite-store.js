@@ -44,6 +44,27 @@ function rowToIssue(row) {
   };
 }
 
+// Reporters sometimes pass an existing issue's full id
+// ('issue:<project>:<slug>') as the fingerprint. Used verbatim it both
+// misses the dedup match against the bare-slug fingerprint and composes
+// a doubled-prefix id ('issue:srpg:issue:srpg:...', SRPG 2026-11-30),
+// which then leaks into human-gate task ids. Strip any leading issue-id
+// prefix chain before the fingerprint is used for dedup or id minting.
+function normalizeIssueFingerprint(fp, projectId) {
+  let out = String(fp ?? '');
+  for (;;) {
+    if (projectId && out.startsWith(`issue:${projectId}:`)) {
+      out = out.slice(`issue:${projectId}:`.length);
+      continue;
+    }
+    if (out.startsWith('issue:')) {
+      out = out.slice('issue:'.length);
+      continue;
+    }
+    return out === '' ? String(fp ?? '') : out;
+  }
+}
+
 function issueFingerprint(issue) {
   if (issue?.fingerprint) return String(issue.fingerprint);
   const stable = JSON.stringify({
@@ -593,7 +614,7 @@ export class SQLiteV2Store {
       planningRequestId: null,
       assignedTaskIds: [],
     };
-    const fp = issueFingerprint({ ...issue, fingerprint });
+    const fp = normalizeIssueFingerprint(issueFingerprint({ ...issue, fingerprint }), projectId);
     const existing = this.db.prepare('SELECT * FROM v2_issues WHERE project_id = ? AND fingerprint = ?').get(projectId, fp);
     if (existing) return rowToIssue(existing);
     const issueId = id ?? `issue:${projectId}:${fp}`;

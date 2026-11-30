@@ -17,7 +17,7 @@ function writeJson(file, value) {
   fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
 }
 
-function featureContract({ binding = null } = {}) {
+function featureContract({ binding = null, interfaceIds = ['new-game'] } = {}) {
   return {
     version: 1,
     nodeId: 'entry',
@@ -38,7 +38,7 @@ function featureContract({ binding = null } = {}) {
       acceptanceCriteria: ['New game is clean.'],
       testStrategy: 'Local entry test.',
       verification: [],
-      interfaceIds: ['new-game'],
+      interfaceIds: interfaceIds,
     }],
     taskLinks: [],
     integrationTasks: [],
@@ -302,6 +302,104 @@ test('reviewer seal requires approved review for every interface and checks test
       },
     });
     assert.equal(sealed.ok, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('developer seal persists submitted realizations when the task declares no interface ids', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ariad-dev-seal-norequired-'));
+  try {
+    fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, 'scripts', 'entry.gd'),
+      'extends Node\n\nfunc new_game():\n\treturn true\n',
+    );
+
+    const artifactRoot = path.join(root, '.ariad', 'artifacts');
+    const layout = ensureInterfaceArtifactLayout(artifactRoot);
+    writeJson(path.join(layout.featureDir, 'entry.json'), featureContract({ interfaceIds: [] }));
+
+    const seal = await sealDeveloperInterfaces({
+      artifactRoot,
+      workspace: root,
+      task: { id: 'entry-impl' },
+      result: {
+        outcome: 'PASS',
+        result: {
+          interfaceRealizations: [{
+            interfaceId: 'new-game',
+            anchors: [{
+              kind: 'symbol',
+              file: 'scripts/entry.gd',
+              symbol: 'new_game',
+            }],
+          }],
+        },
+      },
+    });
+
+    assert.equal(seal.required, false);
+    assert.equal(seal.ok, true);
+    assert.deepEqual(seal.sealed, [{ interfaceId: 'new-game', validAnchors: 1 }]);
+
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(layout.featureDir, 'entry.json'), 'utf8')
+    );
+    assert.equal(persisted.bindings.length, 1);
+    assert.equal(persisted.bindings[0].interfaceId, 'new-game');
+    assert.equal(persisted.bindings[0].realizationAnchors[0].status, 'VALID');
+    assert.equal(persisted.bindings[0].realizationAnchors[0].symbol, 'new_game');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('tester seal persists submitted verifications when the task declares no interface ids', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ariad-tester-seal-norequired-'));
+  try {
+    fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, 'scripts', 'entry_test.gd'),
+      'extends Node\n\nfunc test_new_game():\n\treturn true\n',
+    );
+
+    const artifactRoot = path.join(root, '.ariad', 'artifacts');
+    const layout = ensureInterfaceArtifactLayout(artifactRoot);
+    writeJson(path.join(layout.featureDir, 'entry.json'), featureContract({ interfaceIds: [] }));
+
+    const seal = await sealTesterInterfaces({
+      artifactRoot,
+      workspace: root,
+      task: { id: 'entry-impl' },
+      result: {
+        outcome: 'PASS',
+        result: {
+          interfaceVerifications: [{
+            interfaceId: 'new-game',
+            evidence: [{ type: 'log', detail: 'fresh run passed' }],
+            anchors: [{
+              kind: 'symbol',
+              file: 'scripts/entry_test.gd',
+              symbol: 'test_new_game',
+            }],
+          }],
+        },
+      },
+    });
+
+    assert.equal(seal.required, false);
+    assert.equal(seal.ok, true);
+    assert.deepEqual(seal.sealed, [{ interfaceId: 'new-game', evidenceCount: 1, validAnchors: 1 }]);
+
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(layout.featureDir, 'entry.json'), 'utf8')
+    );
+    assert.equal(persisted.bindings.length, 1);
+    assert.equal(persisted.bindings[0].verificationAnchors[0].status, 'VALID');
+    assert.equal(persisted.bindings[0].verificationAnchors[0].symbol, 'test_new_game');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

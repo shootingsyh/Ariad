@@ -60,6 +60,41 @@ function collectBindings(boundary, kind) {
   return interfaces;
 }
 
+// Role-result submissions are the fallback source for the artifact's
+// interface bindings. The boundary context that used to carry sealed
+// bindings retired with the file-bundle pipeline (contracts now live in
+// the DB spec), which left these fields permanently empty even though
+// the developer/tester results in history carry the submitted
+// realizations/verifications - downstream chain verification then saw
+// [] for work that was in fact submitted with validated anchors
+// (SRPG fix-tutorial-readable-interface-registry, 2026-11-30).
+// Boundary bindings win when present; result submissions fill the rest.
+function submittedBindings(entry, field) {
+  const items = entry?.result?.[field];
+  if (!Array.isArray(items)) return [];
+  const bindings = [];
+  for (const item of items) {
+    if (!item || typeof item.interfaceId !== 'string') continue;
+    const anchors = (Array.isArray(item.anchors) ? item.anchors : [])
+      .filter(anchor => anchor && typeof anchor === 'object')
+      .map(anchor => clone(anchor));
+    if (anchors.length === 0) continue;
+    bindings.push({ interfaceId: item.interfaceId, anchors });
+  }
+  return bindings;
+}
+
+function mergeBindings(boundaryBindings, resultBindings) {
+  const seen = new Set(boundaryBindings.map(binding => binding.interfaceId));
+  const merged = [...boundaryBindings];
+  for (const binding of resultBindings) {
+    if (seen.has(binding.interfaceId)) continue;
+    seen.add(binding.interfaceId);
+    merged.push(binding);
+  }
+  return merged;
+}
+
 function latestRoleResult(history, role) {
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const entry = history[i];
@@ -292,8 +327,12 @@ export function buildTaskContextArtifact({ task, boundaryContext, artifactRoot =
   const testerResult = latestRoleResult(history, 'tester');
   const reviewerResult = latestRoleResult(history, 'reviewer');
   const artistResult = latestRoleResult(history, 'artist');
-  const realizationBindings = collectBindings(boundaryContext, 'realization');
-  const verificationBindings = collectBindings(boundaryContext, 'verification');
+  const realizationBindings = mergeBindings(
+    collectBindings(boundaryContext, 'realization'),
+    submittedBindings(developerResult, 'interfaceRealizations'));
+  const verificationBindings = mergeBindings(
+    collectBindings(boundaryContext, 'verification'),
+    submittedBindings(testerResult, 'interfaceVerifications'));
 
   return {
     schema: 'ariad-task-context-v1',

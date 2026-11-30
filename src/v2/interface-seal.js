@@ -207,10 +207,7 @@ export async function sealDeveloperInterfaces({
   if (!owner) return { required: false, ok: true, reason: 'NO_CANONICAL_FEATURE_TASK' };
 
   const requiredInterfaceIds = owner.featureTask.interfaceIds ?? [];
-  if (requiredInterfaceIds.length === 0) {
-    return { required: false, ok: true, reason: 'FEATURE_TASK_HAS_NO_INTERFACE_IDS' };
-  }
-
+  const required = requiredInterfaceIds.length > 0;
   const knownInterfaces = new Set((owner.contract.interfaces ?? []).map(entry => entry.id));
   for (const interfaceId of requiredInterfaceIds) {
     if (!knownInterfaces.has(interfaceId)) {
@@ -224,12 +221,19 @@ export async function sealDeveloperInterfaces({
     }
   }
 
+  // Submitted realizations are persisted for every interface the owner
+  // contract knows, not only the ones this task is required to bind, and
+  // an empty required list no longer discards them either. Dropping
+  // those submissions silently erased anchor-validated work from the
+  // sealed record (SRPG interfaceRealizations sealing defect,
+  // 2026-11-30). Only required interfaces gate the seal outcome.
   const hints = resultHints(result);
   const bindings = new Map(
     (owner.contract.bindings ?? []).map(binding => [binding.interfaceId, structuredClone(binding)])
   );
+  const submittedIds = [];
   for (const [interfaceId, anchors] of hints) {
-    if (!requiredInterfaceIds.includes(interfaceId)) continue;
+    if (!knownInterfaces.has(interfaceId)) continue;
     const existing = bindings.get(interfaceId) ?? {
       interfaceId,
       realizationAnchors: [],
@@ -237,16 +241,23 @@ export async function sealDeveloperInterfaces({
     };
     existing.realizationAnchors = anchors;
     bindings.set(interfaceId, existing);
+    submittedIds.push(interfaceId);
+  }
+
+  if (!required && submittedIds.length === 0) {
+    return { required: false, ok: true, reason: 'FEATURE_TASK_HAS_NO_INTERFACE_IDS' };
   }
 
   const observedCommit = headCommit(workspace);
   const sealed = [];
   const failures = [];
+  const checkIds = [...new Set([...requiredInterfaceIds, ...submittedIds])];
 
-  for (const interfaceId of requiredInterfaceIds) {
+  for (const interfaceId of checkIds) {
+    const isRequired = requiredInterfaceIds.includes(interfaceId);
     const binding = bindings.get(interfaceId);
     if (!binding || !Array.isArray(binding.realizationAnchors) || binding.realizationAnchors.length === 0) {
-      failures.push({ interfaceId, reason: 'MISSING_REALIZATION_BINDING' });
+      if (isRequired) failures.push({ interfaceId, reason: 'MISSING_REALIZATION_BINDING' });
       continue;
     }
 
@@ -270,8 +281,11 @@ export async function sealDeveloperInterfaces({
     binding.realizationAnchors = validCount > 0 ? validAnchors : invalidAnchors;
     bindings.set(interfaceId, binding);
 
-    if (validCount === 0) failures.push({ interfaceId, reason: 'NO_VALID_REALIZATION_ANCHOR' });
-    else sealed.push({ interfaceId, validAnchors: validCount });
+    if (validCount === 0) {
+      if (isRequired) failures.push({ interfaceId, reason: 'NO_VALID_REALIZATION_ANCHOR' });
+    } else {
+      sealed.push({ interfaceId, validAnchors: validCount });
+    }
   }
 
   owner.contract.bindings = [...bindings.values()].sort((a, b) =>
@@ -280,7 +294,7 @@ export async function sealDeveloperInterfaces({
   writeContract(artifactRoot, owner.featureId, owner.contract);
 
   return {
-    required: true,
+    required,
     ok: failures.length === 0,
     featureId: owner.featureId,
     sealed,
@@ -288,7 +302,6 @@ export async function sealDeveloperInterfaces({
     observedCommit,
   };
 }
-
 
 export async function sealTesterInterfaces({
   artifactRoot,
@@ -304,9 +317,7 @@ export async function sealTesterInterfaces({
   let owner = ownerForTask(artifactRoot, task.id);
   if (!owner) return { required: false, ok: true, reason: 'NO_CANONICAL_FEATURE_TASK' };
   const requiredInterfaceIds = owner.featureTask.interfaceIds ?? [];
-  if (requiredInterfaceIds.length === 0) {
-    return { required: false, ok: true, reason: 'FEATURE_TASK_HAS_NO_INTERFACE_IDS' };
-  }
+  const required = requiredInterfaceIds.length > 0;
 
   const realizationSeal = await sealDeveloperInterfaces({
     artifactRoot,
@@ -329,6 +340,7 @@ export async function sealTesterInterfaces({
   }
 
   owner = ownerForTask(artifactRoot, task.id);
+  const knownInterfaces = new Set((owner.contract.interfaces ?? []).map(entry => entry.id));
   const hints = verificationHints(result);
   const bindings = new Map(
     (owner.contract.bindings ?? []).map(binding => [binding.interfaceId, structuredClone(binding)])
@@ -337,10 +349,23 @@ export async function sealTesterInterfaces({
   const failures = [];
   const sealed = [];
 
-  for (const interfaceId of requiredInterfaceIds) {
+  // Required interfaces gate the outcome, as before. Verifications the
+  // tester submitted for other interfaces the owner contract knows are
+  // still persisted instead of dropped, and an empty required list no
+  // longer discards them (see sealDeveloperInterfaces).
+  const checkIds = [...new Set([
+    ...requiredInterfaceIds,
+    ...[...hints.keys()].filter(interfaceId => knownInterfaces.has(interfaceId)),
+  ])];
+  if (!required && checkIds.length === 0) {
+    return { required: false, ok: true, reason: 'FEATURE_TASK_HAS_NO_INTERFACE_IDS' };
+  }
+
+  for (const interfaceId of checkIds) {
+    const isRequired = requiredInterfaceIds.includes(interfaceId);
     const hint = hints.get(interfaceId);
     if (!hint || hint.evidence.length === 0) {
-      failures.push({ interfaceId, reason: 'MISSING_INTERFACE_VERIFICATION_EVIDENCE' });
+      if (isRequired) failures.push({ interfaceId, reason: 'MISSING_INTERFACE_VERIFICATION_EVIDENCE' });
       continue;
     }
 
@@ -370,7 +395,7 @@ export async function sealTesterInterfaces({
       binding.verificationAnchors = validAnchors > 0 ? nextValidAnchors : nextInvalidAnchors;
       bindings.set(interfaceId, binding);
       if (validAnchors === 0) {
-        failures.push({ interfaceId, reason: 'NO_VALID_VERIFICATION_ANCHOR' });
+        if (isRequired) failures.push({ interfaceId, reason: 'NO_VALID_VERIFICATION_ANCHOR' });
         continue;
       }
     }
@@ -388,7 +413,7 @@ export async function sealTesterInterfaces({
   writeContract(artifactRoot, owner.featureId, owner.contract);
 
   return {
-    required: true,
+    required,
     ok: failures.length === 0,
     featureId: owner.featureId,
     repairRole: failures.some(failure => failure.reason.startsWith('REALIZATION_'))
@@ -414,9 +439,7 @@ export async function sealReviewerInterfaces({
   const owner = ownerForTask(artifactRoot, task.id);
   if (!owner) return { required: false, ok: true, reason: 'NO_CANONICAL_FEATURE_TASK' };
   const requiredInterfaceIds = owner.featureTask.interfaceIds ?? [];
-  if (requiredInterfaceIds.length === 0) {
-    return { required: false, ok: true, reason: 'FEATURE_TASK_HAS_NO_INTERFACE_IDS' };
-  }
+  const required = requiredInterfaceIds.length > 0;
 
   const realizationSeal = await sealDeveloperInterfaces({
     artifactRoot,
@@ -456,6 +479,13 @@ export async function sealReviewerInterfaces({
       repairRole: testerSeal.repairRole ?? 'tester',
       failures: testerSeal.failures,
     };
+  }
+
+  // With no required interfaces there is no review gate, but the inner
+  // seals above still persisted any outstanding developer/tester
+  // submissions instead of discarding them (see sealDeveloperInterfaces).
+  if (!required) {
+    return { required: false, ok: true, reason: 'FEATURE_TASK_HAS_NO_INTERFACE_IDS', featureId: owner.featureId };
   }
 
   const reviews = reviewerHints(result);

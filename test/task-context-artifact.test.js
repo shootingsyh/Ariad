@@ -102,3 +102,24 @@ test('tester evidence-packaging seal repair explicitly forbids rerunning fresh t
   assert.match(event.repairInstruction, /Do not rerun tests/);
   assert.match(artifact.tester.summary, /Fresh behavioral suite passed/);
 });
+
+
+test('task context artifact falls back to role-result submissions when no boundary bindings exist', () => {
+  const task = {
+    id: 'T9', title: 'Sealed chain', intent: 'bind the interface', acceptanceCriteria: ['AC1'],
+    interfaceIds: [], logicalRefs: [],
+    history: [
+      { type: 'ROLE_RESULT', role: 'developer', outcome: 'PASS', summary: 'implemented', keyPoints: [], artifacts: [], result: { interfaceRealizations: [{ interfaceId: 'I9', anchors: [{ kind: 'symbol', file: 'src/x.gd', symbol: 'go', startLine: 3, endLine: 5, fileHash: 'abc123', status: 'VALID' }] }] } },
+      { type: 'ROLE_RESULT', role: 'tester', outcome: 'PASS', summary: 'verified', keyPoints: [], artifacts: [], result: { criteria: [], interfaceVerifications: [{ interfaceId: 'I9', evidence: [{ type: 'log', detail: 'fresh run' }], anchors: [{ kind: 'range', file: 'tests/x.gd', startLine: 1, endLine: 9, status: 'VALID' }] }] } },
+    ],
+  };
+  const artifact = buildTaskContextArtifact({ task, boundaryContext: null });
+  assert.equal(artifact.contracts, null);
+  assert.equal(artifact.developer.interfaceRealizations.length, 1);
+  assert.equal(artifact.developer.interfaceRealizations[0].interfaceId, 'I9');
+  assert.equal(artifact.developer.interfaceRealizations[0].anchors[0].symbol, 'go');
+  assert.equal(artifact.developer.interfaceRealizations[0].anchors[0].fileHash, 'abc123');
+  assert.equal(artifact.tester.interfaceVerifications.length, 1);
+  assert.equal(artifact.tester.interfaceVerifications[0].interfaceId, 'I9');
+  assert.equal(artifact.tester.interfaceVerifications[0].anchors[0].file, 'tests/x.gd');
+});
