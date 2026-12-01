@@ -284,6 +284,87 @@ export function createResultSubmissionGuard(role, limit = MAX_CONSECUTIVE_INVALI
   };
 }
 
+
+export const MAX_IDENTICAL_TOOL_CALL_STREAK = 6;
+export const MAX_TOOL_CALLS_PER_RUN = 400;
+
+// Per-run progress limits, overridable for tests/ops. The defaults are set
+// from observed runs: a productive slow run is call-sparse (long model
+// generations dominate), while a stuck run is call-dense.
+export function runProgressGuardLimits(env = process.env) {
+  const parse = (raw, fallback) => {
+    const n = Number.parseInt(raw ?? '', 10);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  };
+  return {
+    loopStreakLimit: parse(env.ARIAD_RUN_LOOP_STREAK, MAX_IDENTICAL_TOOL_CALL_STREAK),
+    maxToolCalls: parse(env.ARIAD_RUN_MAX_TOOL_CALLS, MAX_TOOL_CALLS_PER_RUN),
+  };
+}
+
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']';
+  return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + stableStringify(value[k])).join(',') + '}';
+}
+
+function shortHash(text) {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+// Watches one run's tool traffic for the two shapes of a run that will
+// never finish on its own:
+// - LOOP: the same tool call with the same arguments returning the same
+//   result, repeated back to back. The 2026-12-01 SRPG incident: a
+//   developer session issued one identical bash probe 791 times over
+//   ~8 hours; every compaction re-injected the same summary, so the loop
+//   survived compaction and only an operator daemon restart stopped it.
+// - BUDGET: a hard cap on tool calls per run, the backstop for varied
+//   but equally progress-free call patterns.
+// The guard only observes and records a trip verdict; the provider owns
+// terminating the session (abort) and failing the attempt with the
+// verdict as the failure, so diagnosis routes it like any runtime
+// failure. The result tool is excluded: its repeat submissions have
+// their own guard (createResultSubmissionGuard).
+export function createRunProgressGuard({ loopStreakLimit = MAX_IDENTICAL_TOOL_CALL_STREAK, maxToolCalls = MAX_TOOL_CALLS_PER_RUN } = {}) {
+  let totalCalls = 0;
+  let lastPairHash = null;
+  let lastToolName = null;
+  let streak = 0;
+  let tripped = null;
+  return {
+    noteToolCall(toolName, input) {
+      totalCalls += 1;
+      if (!tripped && totalCalls > maxToolCalls) {
+        tripped = {
+          kind: 'ARIAD_RUN_BUDGET_EXCEEDED',
+          detail: `run exceeded ${maxToolCalls} tool calls without submitting a result (last tool: ${toolName}); the run is terminated as progress-free`,
+        };
+      }
+      return tripped;
+    },
+    noteToolResult(toolName, input, resultText, isError) {
+      const pairHash = shortHash(toolName + '\n' + stableStringify(input ?? {}) + '\n' + (isError ? 'error' : 'ok') + '\n' + (resultText ?? ''));
+      if (pairHash === lastPairHash) {
+        streak += 1;
+      } else {
+        lastPairHash = pairHash;
+        lastToolName = toolName;
+        streak = 1;
+      }
+      if (!tripped && streak >= loopStreakLimit) {
+        tripped = {
+          kind: 'ARIAD_LOOP_DETECTED',
+          detail: `tool ${lastToolName} was called ${streak} times in a row with identical arguments and identical results; the run is terminated as stuck`,
+        };
+      }
+      return tripped;
+    },
+    get tripped() { return tripped; },
+    snapshot() { return { totalCalls, streak, tripped }; },
+  };
+}
+
 const BASH_DEVICE_ALLOWLIST = new Set(['/dev/null', '/dev/stdin', '/dev/stdout', '/dev/stderr']);
 const REVIEWER_GIT_VERBS = new Set(['status', 'diff', 'add', 'commit', 'push', 'log', 'show']);
 
@@ -657,6 +738,7 @@ export async function createDefaultPiRunSession(spec) {
 
   let terminalResult = null;
   const resultSubmissionGuard = createResultSubmissionGuard(spec.role);
+  const runProgressGuard = createRunProgressGuard(runProgressGuardLimits());
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: true },
     retry: { enabled: true, maxRetries: 2 },
@@ -702,7 +784,19 @@ export async function createDefaultPiRunSession(spec) {
       // boundary, bash confinement, reviewer limits) applies to every
       // role session, not only delivery/planning roles: a session's tool
       // surface is decided by its allowlist, but the policy floor is not.
-      pi.on('tool_call', event => deliveryToolPolicy(spec.role, event.toolName, { input: event?.input ?? event?.args ?? {}, workspace, taskPurpose: spec.context?.task?.purpose ?? null }) ?? undefined);
+      pi.on('tool_call', event => {
+        if (!event?.parentToolCallId && event?.toolName !== RESULT_TOOL) {
+          runProgressGuard.noteToolCall(event.toolName, event?.input ?? event?.args ?? {});
+        }
+        return deliveryToolPolicy(spec.role, event.toolName, { input: event?.input ?? event?.args ?? {}, workspace, taskPurpose: spec.context?.task?.purpose ?? null }) ?? undefined;
+      });
+      pi.on('tool_result', event => {
+        if (event?.parentToolCallId || event?.toolName === RESULT_TOOL) return;
+        const resultText = (Array.isArray(event.content) ? event.content : [])
+          .map(part => (part?.type === 'text' ? String(part.text ?? '') : '[' + (part?.type ?? 'content') + ']'))
+          .join('\n');
+        runProgressGuard.noteToolResult(event.toolName, event?.input ?? {}, resultText, !!event.isError);
+      });
       pi.registerTool({
         name: RESULT_TOOL,
         label: 'Ariad role result',
@@ -788,6 +882,7 @@ export async function createDefaultPiRunSession(spec) {
   return {
     session,
     getTerminalResult: () => terminalResult,
+    getRunProgressGuard: () => runProgressGuard,
   };
 }
 
@@ -852,12 +947,30 @@ export class PiAgentSessionProvider {
     };
 
     record.promise = (async () => {
+      let watchdogFailure = null;
+      let watchdog = null;
       try {
         const run = await this.createRunSession(spec);
         record.session = run.session;
+        // Progress watchdog: when the run's progress guard trips (loop or
+        // budget), abort the session and fail the attempt with the guard's
+        // verdict, so the failure routes through diagnosis like any other
+        // runtime failure instead of burning the machine indefinitely.
+        let activeRun = run;
+        const watchdogMs = Number.parseInt(process.env.ARIAD_RUN_WATCHDOG_INTERVAL_MS ?? '', 10);
+        watchdog = setInterval(() => {
+          if (watchdogFailure || record.state === 'CANCELLED') return;
+          const trip = activeRun?.getRunProgressGuard?.()?.tripped ?? null;
+          if (trip) {
+            watchdogFailure = new Error(trip.kind + ': ' + trip.detail);
+            try { activeRun.session?.abort?.(); } catch {}
+          }
+        }, Number.isFinite(watchdogMs) && watchdogMs > 0 ? watchdogMs : 5000);
+        watchdog.unref?.();
         let result;
         try {
           await run.session.prompt(prompt);
+          if (watchdogFailure) throw watchdogFailure;
           try {
             result = checkTerminalResult(run);
           } catch (error) {
@@ -870,6 +983,7 @@ export class PiAgentSessionProvider {
             // failed. The submission lands through the same tool and the
             // same validation as an on-time one.
             await run.session.prompt('You ended your turn without submitting your role result. If the assigned role work is complete, submit it now by calling ' + RESULT_TOOL + ' exactly once with the full structured result; do not redo the work and do not reply with prose instead. If the work is not actually complete, complete it first and then submit.');
+            if (watchdogFailure) throw watchdogFailure;
             result = checkTerminalResult(run);
             result = {
               ...result,
@@ -895,8 +1009,10 @@ export class PiAgentSessionProvider {
           try { run.session?.dispose?.(); } catch {}
           const fallbackRun = await this.createRunSession(fallbackSpec);
           record.session = fallbackRun.session;
+          activeRun = fallbackRun;
           if (record.state === 'CANCELLED') throw error;
           await fallbackRun.session.prompt(buildRunPrompt(fallbackSpec, { quotaRetry: true }));
+          if (watchdogFailure) throw watchdogFailure;
           result = checkTerminalResult(fallbackRun);
           result = {
             ...result,
@@ -913,10 +1029,12 @@ export class PiAgentSessionProvider {
         if (record.state === 'CANCELLED') {
           record.failure = record.failure ?? 'PI_RUN_CANCELLED';
         } else {
-          record.failure = error instanceof Error ? error.message : String(error);
+          const effective = watchdogFailure ?? error;
+          record.failure = effective instanceof Error ? effective.message : String(effective);
           record.state = 'FAILED';
         }
       } finally {
+        if (watchdog) clearInterval(watchdog);
         try { record.session?.dispose?.(); } catch {}
       }
     })();
