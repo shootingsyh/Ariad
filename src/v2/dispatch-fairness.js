@@ -65,12 +65,18 @@ export function auditTasks(tasks, { nowMs = Date.now(), firstSeenAt = new Map(),
   return out;
 }
 
-// Starved runnable work goes first (oldest first); everything else keeps
-// its existing order (impact, then id) so normal scheduling is unchanged.
-// Array sort is stable, so returning 0 for two non-starved candidates
-// preserves the caller's order exactly.
-export function orderCandidates(candidates, auditById) {
+// Starved runnable work goes first (oldest first) — but only inside its
+// own priority group. groupRankOf partitions the candidates (the
+// scheduler passes queue+tier); aging never moves a candidate ahead of
+// one from an earlier group, so a starved milestone cannot leapfrog
+// feature work (owner, 2026-12-03). Everything else keeps its existing
+// order (impact, then id) so normal scheduling is unchanged. Array sort
+// is stable, so returning 0 for two non-starved candidates in the same
+// group preserves the caller's order exactly.
+export function orderCandidates(candidates, auditById, groupRankOf = () => 0) {
   const starvedRank = candidate => (auditById.get(candidate.task.id)?.starved ? 0 : 1);
   const starvedSince = candidate => auditById.get(candidate.task.id)?.runnableSinceMs ?? Number.POSITIVE_INFINITY;
-  return [...candidates].sort((a, b) => starvedRank(a) - starvedRank(b) || starvedSince(a) - starvedSince(b));
+  return [...candidates].sort((a, b) => groupRankOf(a) - groupRankOf(b)
+    || starvedRank(a) - starvedRank(b)
+    || starvedSince(a) - starvedSince(b));
 }

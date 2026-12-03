@@ -157,8 +157,11 @@ export class V2Scheduler {
     // deeper feature-tree work (closer to the leaves) goes first. Only
     // then does downstream impact decide, with stable tie-breakers so
     // scheduling stays reproducible. The soft order never overrides
-    // dependsOn: only runnable tasks are candidates at all, and the
-    // starvation aging in orderCandidates still ranks above it.
+    // dependsOn: only runnable tasks are candidates at all. Starvation
+    // aging in orderCandidates ranks above the soft order only inside a
+    // candidate's own queue+tier group: it never crosses a tier, so an
+    // aged milestone cannot jump ahead of feature work (owner,
+    // 2026-12-03).
     const queueRank = candidate => (queueOfTask(candidate.task) === 'issue' ? 0 : 1);
     const featureDepths = this.store.featureDepths?.(projectId) ?? null;
     const tierRank = candidate => (candidate.task.taskKind === TASK_KINDS.INTEGRATION_TASK ? 1
@@ -209,7 +212,11 @@ export class V2Scheduler {
         seenStarved.add(entry.id);
       }
     }
-    const orderedCandidates = orderCandidates(candidates, fairnessById);
+    const orderedCandidates = orderCandidates(
+      candidates,
+      fairnessById,
+      candidate => queueRank(candidate) * 3 + tierRank(candidate),
+    );
 
     const started = [];
 

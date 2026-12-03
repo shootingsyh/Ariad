@@ -80,3 +80,21 @@ test('orderCandidates: starved work goes first, oldest first, the rest keep thei
 test('STARVED_AFTER_MS is one hour', () => {
   assert.equal(STARVED_AFTER_MS, HOUR);
 });
+
+test('orderCandidates: aging never crosses a group boundary (owner, 2026-12-03)', () => {
+  const mk = (id, group) => ({ task: { id }, group });
+  const auditById = new Map([
+    ['feat', { starved: false }],
+    ['feat-starved', { starved: true, runnableSinceMs: now - 2 * HOUR }],
+    ['ms-starved', { starved: true, runnableSinceMs: now - 5 * HOUR }],
+    ['ms', { starved: false }],
+  ]);
+  const ordered = orderCandidates(
+    [mk('feat', 0), mk('feat-starved', 0), mk('ms-starved', 2), mk('ms', 2)],
+    auditById,
+    candidate => candidate.group,
+  ).map(c => c.task.id);
+  // The starved feature ages to the front of group 0; the older starved
+  // milestone leads group 2 but stays behind every group-0 candidate.
+  assert.deepEqual(ordered, ['feat-starved', 'feat', 'ms-starved', 'ms']);
+});
