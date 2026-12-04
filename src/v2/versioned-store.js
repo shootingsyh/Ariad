@@ -506,14 +506,27 @@ export class VersionedStore {
         }
       }
     }
-    // dependency cycle check (DFS over dependsOn edges)
+    // Dependency cycle check (DFS over the execution prerequisite
+    // relation: dependsOn edges plus the parentage edges the execution
+    // graph derives - a parent requires its children first, so a cycle
+    // can run through the task tree as well as across it, and it must
+    // fail here at planning time rather than in the scheduler.)
     const byId = new Map(tasks.map(t => [t.id, t]));
+    const childrenOf = new Map();
+    for (const t of tasks) {
+      if (t.parentId && byId.has(t.parentId)) {
+        const kids = childrenOf.get(t.parentId) ?? [];
+        kids.push(t.id);
+        childrenOf.set(t.parentId, kids);
+      }
+    }
     const mark = new Map();
     const visit = (id, path) => {
       if (mark.get(id) === 1) { errors.push(`dependency cycle: ${[...path, id].join(' -> ')}`); return; }
       if (mark.get(id) === 2) return;
       mark.set(id, 1);
       for (const dep of byId.get(id)?.dependsOn ?? []) if (byId.has(dep)) visit(dep, [...path, id]);
+      for (const childId of childrenOf.get(id) ?? []) visit(childId, [...path, id]);
       mark.set(id, 2);
     };
     for (const t of tasks) visit(t.id, []);
@@ -735,6 +748,34 @@ export class VersionedStore {
     return { frozen, inFlight, started };
   }
 
+  // Retire adoption (owner decision, 2026-12-03): when a draft retires
+  // a task, its protected children may be re-homed to a live successor
+  // in the same draft. parentId is the only gate-signature field that
+  // may change for such a child; every other signature field must match
+  // prod, the old parent must be retired by this same draft, and the
+  // new parent must stay live in the draft. Any other re-signing of a
+  // protected task still blocks promotion below.
+  #isRetireAdoption(draftVersion, prodSpec, draftSpec) {
+    if (!prodSpec || !draftSpec) return false;
+    const oldParentId = prodSpec.parentId ?? null;
+    const newParentId = draftSpec.parentId ?? null;
+    if (!oldParentId || !newParentId || oldParentId === newParentId) return false;
+    const sameList = (a, b) => {
+      const xs = [...(a ?? [])].sort();
+      const ys = [...(b ?? [])].sort();
+      return xs.length === ys.length && xs.every((x, i) => x === ys[i]);
+    };
+    if ((draftSpec.executionMode ?? null) !== (prodSpec.executionMode ?? null)) return false;
+    if (!sameList(draftSpec.dependsOn, prodSpec.dependsOn)) return false;
+    if (!sameList(draftSpec.interfaceIds, prodSpec.interfaceIds)) return false;
+    const oldParentDraft = this.getSpecTask(draftVersion, oldParentId);
+    const retireReason = typeof oldParentDraft?.retirement?.reason === 'string' ? oldParentDraft.retirement.reason.trim() : '';
+    if (!retireReason) return false;
+    const newParentDraft = this.getSpecTask(draftVersion, newParentId);
+    if (!newParentDraft || newParentDraft.retirement) return false;
+    return true;
+  }
+
   promotionBlockers(draftVersion) {
     const prod = this.getProdVersion();
     const blockers = [];
@@ -772,7 +813,7 @@ export class VersionedStore {
           : started
             ? { id: ex.id, state, reason: 'removed', code: 'PROMOTION_REMOVES_STARTED_TASK', message: `draft removes ${state} task ${ex.id} with executed stages in its history` }
             : { id: ex.id, state, reason: 'removed', code: 'UNIFIED_TASK_DELIVERY_IN_FLIGHT', message: `draft touches in-flight task ${ex.id}; promotion defers` });
-      } else if (prodSpec && gateSignature(draftSpec) !== gateSignature(prodSpec)) {
+      } else if (prodSpec && gateSignature(draftSpec) !== gateSignature(prodSpec) && !this.#isRetireAdoption(draftVersion, prodSpec, draftSpec)) {
         blockers.push(frozen
           ? { id: ex.id, state, reason: 'gate-signature-changed', code: state === 'DONE' ? 'REVISE_COMPLETED_TASK' : 'REVISE_BLOCKED_TASK', message: `draft changes the gate signature of ${state} task ${ex.id}` }
           : started

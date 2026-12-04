@@ -170,3 +170,74 @@ test('promotion cannot change the gate signature of a started task', (t) => {
   assert.equal(blockers[0].reason, 'gate-signature-changed');
   assert.equal(blockers[0].code, 'REVISE_STARTED_TASK');
 });
+
+const TASK_P = { id: 'p-milestone', taskKind: 'MILESTONE_TASK', title: 'Parent milestone', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
+const TASK_KID = { id: 'kid-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Protected child', parentId: 'p-milestone', dependsOn: [], interfaceIds: [], executionMode: 'direct' };
+const TASK_HEIR = { id: 'heir-milestone', taskKind: 'MILESTONE_TASK', title: 'Successor milestone', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
+
+function seedParentChild(store) {
+  store.createDraft({ createdBy: 'tl' });
+  store.applyTreeOps([
+    { op: 'upsertContract', contract: FEATURE_CONTRACT },
+    { op: 'upsertTask', task: TASK_P },
+    { op: 'upsertTask', task: TASK_KID },
+  ]);
+  store.promoteDraft({ approvedBy: 'pm' });
+  store.upsertExecTask({ id: 'p-milestone', projectId: 'proj', state: 'DONE', stage: 'reviewer', history: [] });
+  store.upsertExecTask({ id: 'kid-task', projectId: 'proj', state: 'DONE', stage: 'reviewer', history: [] });
+}
+
+test('retire adoption: a protected child may follow its retired parent to a live successor', (t) => {
+  const store = makeStore(t);
+  seedParentChild(store);
+  store.createDraft({ createdBy: 'tl' });
+  store.applyTreeOps([
+    { op: 'upsertTask', task: TASK_HEIR },
+    { op: 'patchTask', taskId: 'p-milestone', set: { retirement: { reason: 'owner parked the milestone 2026-12-03' } } },
+    { op: 'patchTask', taskId: 'kid-task', set: { parentId: 'heir-milestone' } },
+  ]);
+  assert.deepEqual(store.diffDraft().promotionBlockers, []);
+  const res = store.promoteDraft({ approvedBy: 'pm' });
+  assert.equal(store.getProdVersion(), res.version);
+  assert.equal(store.getSpecTask(res.version, 'kid-task').parentId, 'heir-milestone');
+});
+
+test('retire adoption: reparenting a protected child without retiring its parent still blocks', (t) => {
+  const store = makeStore(t);
+  seedParentChild(store);
+  store.createDraft({ createdBy: 'tl' });
+  store.applyTreeOps([
+    { op: 'upsertTask', task: TASK_HEIR },
+    { op: 'patchTask', taskId: 'kid-task', set: { parentId: 'heir-milestone' } },
+  ]);
+  const blockers = store.diffDraft().promotionBlockers;
+  assert.equal(blockers.length, 1);
+  assert.equal(blockers[0].id, 'kid-task');
+  assert.equal(blockers[0].code, 'REVISE_COMPLETED_TASK');
+});
+
+test('retire adoption: changing any other signature field alongside the reparent still blocks', (t) => {
+  const store = makeStore(t);
+  seedParentChild(store);
+  store.createDraft({ createdBy: 'tl' });
+  store.applyTreeOps([
+    { op: 'upsertTask', task: TASK_HEIR },
+    { op: 'patchTask', taskId: 'p-milestone', set: { retirement: { reason: 'owner parked the milestone 2026-12-03' } } },
+    { op: 'patchTask', taskId: 'kid-task', set: { parentId: 'heir-milestone', executionMode: 'staged' } },
+  ]);
+  const blockers = store.diffDraft().promotionBlockers;
+  assert.equal(blockers.length, 1);
+  assert.equal(blockers[0].id, 'kid-task');
+  assert.equal(blockers[0].reason, 'gate-signature-changed');
+});
+
+test('retire adoption: parenting a child under a retired successor is refused at authoring time', (t) => {
+  const store = makeStore(t);
+  seedParentChild(store);
+  store.createDraft({ createdBy: 'tl' });
+  assert.throws(() => store.applyTreeOps([
+    { op: 'upsertTask', task: { ...TASK_HEIR, retirement: { reason: 'stillborn successor' } } },
+    { op: 'patchTask', taskId: 'p-milestone', set: { retirement: { reason: 'owner parked the milestone 2026-12-03' } } },
+    { op: 'patchTask', taskId: 'kid-task', set: { parentId: 'heir-milestone' } },
+  ]), (e) => e.code === 'TREE_VALIDATION_FAILED');
+});
