@@ -7,6 +7,7 @@ import {
   diagnosisTaskView, systemIncidentFromHistory,
 } from './system-block-diagnosis.js';
 import { milestoneResultTransition } from './milestone-result-executor.js';
+import { localHoldWasInterrupted, releaseLocalLlmHold } from './scheduler.js';
 
 function submittedRoleToolResult(task, attemptId = task?.execution?.attemptId) {
   if (!attemptId) return null;
@@ -40,6 +41,17 @@ export class V2Supervisor {
 
   recover(projectId) {
     this.resources.recover(this.store.listTasksByStates(projectId, ['WORKING']));
+    // Complete any interruption whose hold release raced a daemon death
+    // (or predates the release): a READY holder whose latest attempt
+    // verdict is SYSTEM_INTERRUPTION no longer owns the local model.
+    const project = this.store.getProject(projectId);
+    const holderId = project?.localLlmHolderTaskId;
+    if (holderId) {
+      const holder = this.store.getTask(holderId);
+      if (holder?.state === 'READY' && localHoldWasInterrupted(holder)) {
+        releaseLocalLlmHold(this.store, projectId, holderId);
+      }
+    }
   }
 
   async #incident(task, failure) {
@@ -98,6 +110,7 @@ export class V2Supervisor {
           ),
         });
         this.resources.release(task.id);
+        releaseLocalLlmHold(this.store, task.projectId, task.id);
         continue;
       }
 
@@ -156,6 +169,7 @@ export class V2Supervisor {
           ),
         });
         this.resources.release(task.id);
+        releaseLocalLlmHold(this.store, task.projectId, task.id);
         continue;
       }
 
@@ -220,6 +234,7 @@ export class V2Supervisor {
         },
       ));
       this.resources.release(task.id);
+      releaseLocalLlmHold(this.store, task.projectId, task.id);
     }
     // A blocked task cannot escalate itself into the project debugger,
     // so the supervisor runs the debugger session itself (see

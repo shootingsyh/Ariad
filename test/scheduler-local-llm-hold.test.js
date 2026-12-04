@@ -114,3 +114,50 @@ test('a parked holder releases the local model to the next task', async () => {
     assert.equal(fx.store.getProject('p').localLlmHolderTaskId, 'next');
   } finally { fx.store.close(); rmSync(fx.dir, { recursive: true, force: true }); }
 });
+
+test('an interrupted holder releases the local model and a rival can start', async () => {
+  const fx = fixture();
+  try {
+    fx.store.createTask(fx.mk('holder'));
+    await fx.scheduler.tick('p');
+    assert.equal(fx.store.getProject('p').localLlmHolderTaskId, 'holder');
+    const working = fx.store.getTask('holder');
+    assert.equal(working.state, 'WORKING');
+    fx.statuses.set(working.execution.externalId, { state: 'LOST', failure: 'run vanished' });
+    await fx.supervisor.audit('p');
+    const knocked = fx.store.getTask('holder');
+    assert.equal(knocked.state, 'READY');
+    assert.equal(knocked.history.at(-1).type, 'SYSTEM_INTERRUPTION');
+    assert.equal(fx.store.getProject('p').localLlmHolderTaskId, null);
+
+    fx.store.createTask(fx.mk('rival', { queue: 'issue', input: { interfaceIds: ['iface'], milestoneId: 'A', queue: 'issue' } }));
+    const started = await fx.scheduler.tick('p');
+    assert.deepEqual(started.started, ['rival']);
+    assert.equal(fx.store.getProject('p').localLlmHolderTaskId, 'rival');
+  } finally { fx.store.close(); rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
+test('recover clears a wedged interrupted hold but keeps a between-stages hold', async () => {
+  const fx = fixture();
+  try {
+    fx.store.createTask(fx.mk('wedged'));
+    fx.store.createTask(fx.mk('between'));
+    const wedged = fx.store.getTask('wedged');
+    fx.store.updateTask('wedged', wedged.version, {
+      history: [...wedged.history, { type: 'SYSTEM_INTERRUPTION', role: 'developer', failure: 'PROJECT_STOPPED', consumeAttempt: false, at: new Date().toISOString() }],
+    });
+    let project = fx.store.getProject('p');
+    fx.store.updateProject('p', project.version, { localLlmHolderTaskId: 'wedged' });
+    fx.supervisor.recover('p');
+    assert.equal(fx.store.getProject('p').localLlmHolderTaskId, null);
+
+    const between = fx.store.getTask('between');
+    fx.store.updateTask('between', between.version, {
+      history: [...between.history, { type: 'ROLE_RESULT', role: 'developer', outcome: 'PASS', at: new Date().toISOString() }],
+    });
+    project = fx.store.getProject('p');
+    fx.store.updateProject('p', project.version, { localLlmHolderTaskId: 'between' });
+    fx.supervisor.recover('p');
+    assert.equal(fx.store.getProject('p').localLlmHolderTaskId, 'between');
+  } finally { fx.store.close(); rmSync(fx.dir, { recursive: true, force: true }); }
+});

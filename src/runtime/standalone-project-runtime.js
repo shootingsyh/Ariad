@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { RoleRegistry } from '../v2/role-registry.js';
 import { ProviderRegistry } from '../v2/provider-registry.js';
 import { ResourcePool, ScopedResourcePool } from '../v2/resource-pool.js';
-import { V2Scheduler } from '../v2/scheduler.js';
+import { releaseLocalLlmHold, V2Scheduler } from '../v2/scheduler.js';
 import { V2Supervisor } from '../v2/supervisor.js';
 import { FunctionProvider } from '../v2/function-provider.js';
 import { createDefaultV2Roles } from '../v2/default-roles.js';
@@ -365,6 +365,7 @@ export class StandaloneProjectRuntime {
         execution: null,
       }));
       this.resources.release(current.id);
+      releaseLocalLlmHold(this.store, this.projectId, current.id);
       cancelled.push(current.id);
     }
     return cancelled;

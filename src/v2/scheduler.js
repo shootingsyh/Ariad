@@ -28,6 +28,34 @@ export function activeLocalLlmHolder(tasks, holderId) {
   return holder && LOCAL_HOLD_ACTIVE_STATES.has(holder.state) ? holder : null;
 }
 
+// Interruption ends a task's local pipeline: the run is gone, so the
+// task-pinned hold must not survive on the project record. A holder
+// knocked back to READY by an interruption would otherwise keep the
+// local model while never running again - its own prerequisites may
+// themselves be local work queued behind the hold (SRPG
+// M-authoritative-srpg-delivery, 2026-12-04). The task re-takes the
+// hold when it is next STARTed (see the dispatch loop below).
+export function releaseLocalLlmHold(store, projectId, taskId) {
+  const project = store.getProject?.(projectId);
+  if (!project || project.localLlmHolderTaskId !== taskId) return false;
+  store.updateProject?.(projectId, project.version, { localLlmHolderTaskId: null });
+  return true;
+}
+
+// True when the task's latest attempt verdict is an interruption: the
+// last word on its pipeline is SYSTEM_INTERRUPTION, with no role result
+// or recovery after it. A holder between stages instead ends its last
+// attempt with ROLE_RESULT and keeps the hold.
+export function localHoldWasInterrupted(task) {
+  const history = task?.history ?? [];
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const type = history[i]?.type;
+    if (type === 'ROLE_RESULT' || type === 'SYSTEM_RECOVERY') return false;
+    if (type === 'SYSTEM_INTERRUPTION') return true;
+  }
+  return false;
+}
+
 function topologicalOrder(tasks) {
   const graph = buildExecutionGraph(tasks);
   return graph.order.map(id => graph.byId.get(id));
