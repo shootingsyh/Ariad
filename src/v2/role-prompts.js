@@ -293,6 +293,7 @@ export function plannerPrompt({ store, project, task, artifactRoot }) {
   if (purpose === 'PLANNER_REPAIR') {
     const previous = predecessorResults(store, task)[0]?.result ?? null;
     const repairRevisionRequests = (task.input?.requests ?? []).filter(item => item?.request?.purpose === 'PM_PLAN_REVISION');
+    const ownerRequests = planningBatchRequests(store, task).filter(item => item?.request?.purpose === 'LOCAL_REPLAN');
     // Sweep accounting is derived from the draft diff (2026-11-22):
     // repair passes no longer carry an authored accounting forward -
     // the system recomputes it from the diff at validation time.
@@ -300,6 +301,12 @@ export function plannerPrompt({ store, project, task, artifactRoot }) {
       'You are Ariad\'s Tech Lead repair pass.',
       'Repair only the affected parts of the open database draft using the critic findings below, with ariad_tree_patch applyOps. Do not rewrite or re-emit the complete project plan.',
       'Do not add unrelated scope.',
+      'CRITIC FINDINGS ARE GRADED: repair the blocking findings. Advisory findings are optional - fix them when cheap, or decline each with a one-line reason in result.declinedAdvisory ([{issue, reason}]).',
+      ownerRequests.length ? [
+        'OWNER INSTRUCTION PROTECTION (LOCAL_REPLAN)',
+        'This batch carries an owner instruction, quoted below. Draft elements that implement it are protected: never remove, revert, or hollow them out to satisfy a critic finding. If a blocking critic finding cannot be fixed without undoing the owner instruction, leave the element in place and report the conflict explicitly in your result summary - the conflict escalates to the PM and the human; it is never resolved by silently dropping the owner instruction.',
+        JSON.stringify({ ownerInstructions: ownerRequests.map(item => item.request?.instruction ?? null) }, null, 2),
+      ].join('\n\n') : null,
       SWEEP_ACCOUNTING_MANDATE,
       repairRevisionRequests.length ? [
         'VERBATIM-PROTECTED STRINGS (PM PLAN REVISION)',
@@ -322,6 +329,7 @@ export function criticPrompt({ store, project, task, artifactRoot }) {
     const shared = [
       'Return ISSUES only for defects in this pass. Pre-existing plan content this pass did not create or change is out of scope: report such concerns in result.observations only.',
       'Submit the critic result through the structured role-result mechanism when available. Use outcome CLEAN|MINOR_ONLY|ISSUES and include result.issues plus result.summary. Use MINOR_ONLY when only non-blocking polish remains. Terminal prose or JSON is NOT a result.',
+      'Grade every issue with a severity field, "blocking" or "advisory": blocking only for defects that make this pass unpromotable; an ISSUES verdict whose issues are all advisory opens no repair round - the findings are recorded and ride along.',
     ];
     const lines = phase === 'functional' ? [
       'You are the delivery-plan critic for Ariad, reviewing feature pass 1 of 3 (functional features) - this pass only, not the whole plan.',
@@ -406,6 +414,7 @@ export function criticPrompt({ store, project, task, artifactRoot }) {
     'TASK TARGETS: a delivery task changes project files only. Return ISSUES for any task in this batch whose deliverable requires a delivery role to modify Ariad-held data - the spec tree, a stored test plan, task records, anything persisted in the project state database. Corrections to such data belong to the Tech Lead, made through ariad_tree_patch in this same batch and carried in the spec of the task that will produce the plan, never delegated to a delivery task.',
     'Submit the critic result through the provider\'s structured role-result mechanism when available. Use outcome CLEAN|MINOR_ONLY|ISSUES and include result.issues plus result.summary. Terminal prose or JSON is NOT a result; if you do not submit through the structured mechanism, the attempt fails.',
     'On round 3, use MINOR_ONLY when only non-blocking polish remains.',
+    'GRADE EVERY ISSUE (owner brief, 2026-12-03): every entry in result.issues carries a severity field, "blocking" or "advisory". Blocking is reserved for defects that make the plan unpromotable - broken structure or dependencies, missing required work, fidelity failures against the approved requirements. Everything else (style, polish, trade-off preferences, optional hardening) is advisory: it is recorded, the Tech Lead may decline it with a one-line reason, and an ISSUES verdict whose issues are ALL advisory opens no repair rounds - the batch proceeds and your findings ride along to the PM review. If you cannot decide, ask whether the plan would be wrong to land as-is; if not, the issue is advisory.',
     JSON.stringify({
       project: { id: project.id, spec: project.spec ?? null },
       round: task.input?.round ?? null,

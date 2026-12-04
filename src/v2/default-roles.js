@@ -102,7 +102,7 @@ export function pmRevisionRoundsSinceAcceptance(store, projectId) {
   }).length;
 }
 
-import { pmEscalationHasQuestions, taskHasArtistFlow, flowTasks, predecessorResults, failureCount, roleSealFailureCount, strategyEpoch, planningSkipIds, planningPhaseSkipIds, planningBatchRequests, isTakeoverPlanningTask, iterationRequest, debugHoldPending } from './planning-helpers.js';
+import { pmEscalationHasQuestions, taskHasArtistFlow, flowTasks, latestRoleResult, predecessorResults, failureCount, roleSealFailureCount, strategyEpoch, planningSkipIds, planningPhaseSkipIds, planningBatchRequests, isTakeoverPlanningTask, iterationRequest, debugHoldPending } from './planning-helpers.js';
 import { authorshipResultsForBatch } from './sweep-accounting.js';
 import { evaluateIssueAssignment } from './issue-assignment.js';
 import { ARTIST_PROMPT, CODE_NAVIGATION_PROMPT, DEVELOPER_REUSE_PROMPT, TESTER_REUSE_PROMPT, REVIEWER_FRESH_EVIDENCE_PROMPT, deliveryRoleSuffix, plannerPrompt, criticPrompt, planPayloadFromStore } from './role-prompts.js';
@@ -317,6 +317,26 @@ export function createDefaultV2Roles({
             skipTaskIds: [...planningSkipIds(task, task.input?.round), ...planningPhaseSkipIds(task)],
           };
         }
+        // Graded findings (owner brief, 2026-12-03): the critic grades
+        // every issue blocking or advisory. An ISSUES verdict whose
+        // issues are ALL advisory opens no repair rounds - the findings
+        // are recorded here and ride along to the PM review, and the
+        // Tech Lead may decline them there. Ungraded or blocking issues
+        // keep the repair loop, exactly as before.
+        const gradedIssues = Array.isArray(result.result?.issues) ? result.result.issues : [];
+        if (gradedIssues.length > 0 && gradedIssues.every(issue => issue?.severity === 'advisory')) {
+          return {
+            state: 'DONE',
+            skipTaskIds: [...planningSkipIds(task, task.input?.round), ...planningPhaseSkipIds(task)],
+            transitionHistory: {
+              type: 'CRITIC_ADVISORY_ONLY',
+              role: 'tech_lead_critic',
+              summary: result.summary ?? result.result?.summary ?? 'Critic findings are all advisory: recorded, no repair rounds opened.',
+              issues: gradedIssues,
+              at: new Date().toISOString(),
+            },
+          };
+        }
         // Triage-only batches (issue disposition, no plan authorship): the
         // critic is advisory. Its findings are recorded on the task, but
         // they never open repair rounds - a triage batch must not turn into
@@ -333,6 +353,25 @@ export function createDefaultV2Roles({
               type: 'CRITIC_ADVISORY_ONLY',
               role: 'tech_lead_critic',
               summary: result.summary ?? result.result?.summary ?? 'Critic findings recorded as advisory for a triage-only batch.',
+              issues: result.result?.issues ?? [],
+              at: new Date().toISOString(),
+            },
+          };
+        }
+        // Owner-conflict escalation (owner brief, 2026-12-03): on an
+        // owner-directed batch (LOCAL_REPLAN), a third-round critic
+        // verdict that still carries blocking issues stops the loop
+        // instead of opening another repair round. The conflict goes
+        // to the PM review - and, if the draft came back empty, to the
+        // human gate - rather than being repaired away in silence.
+        if (task.input?.round === 3 && batchRequests.some(item => item.request?.purpose === 'LOCAL_REPLAN')) {
+          return {
+            state: 'DONE',
+            skipTaskIds: planningSkipIds(task, 3),
+            transitionHistory: {
+              type: 'CRITIC_OWNER_CONFLICT_ESCALATION',
+              role: 'tech_lead_critic',
+              summary: 'Critic rounds exhausted on an owner-directed batch with blocking issues unresolved: the repair loop stops here and the conflict escalates to PM review instead of another repair round.',
               issues: result.result?.issues ?? [],
               at: new Date().toISOString(),
             },
@@ -564,6 +603,34 @@ export function createDefaultV2Roles({
             // that is a live revision base is left in place
             // (discardDraft refuses it) for its own lineage.
             if (error?.code === 'EMPTY_DIFF' || error?.code === 'NO_OPEN_DRAFT') {
+              // Owner-directed exception (owner brief, 2026-12-03): the
+              // empty close below is for batches where an empty outcome
+              // is a legitimate answer. A batch carrying the owner's
+              // own LOCAL_REPLAN instruction is different - twice (SRPG
+              // draft v540/v543) such a batch's draft was repaired back
+              // to prod-identical inside the critic loop and closed
+              // EMPTY_DIFF, and the owner's instruction vanished
+              // without any human ever seeing the conflict. Here a
+              // human decision CAN substitute: the owner authored the
+              // instruction, so the conflict escalates to the human
+              // gate instead of closing silently.
+              const emptyBatchOwnerInstructions = (typeof store?.listPlanningRequests === 'function'
+                ? planningBatchRequests(store, task)
+                : [])
+                .filter(item => item.request?.purpose === 'LOCAL_REPLAN')
+                .map(item => item.request?.instruction ?? null)
+                .filter(Boolean);
+              if (emptyBatchOwnerInstructions.length) {
+                return {
+                  state: 'NEEDS_HUMAN',
+                  transitionHistory: {
+                    type: 'VERSIONED_TREE_PLAN_EMPTY_ESCALATION', role: 'pm',
+                    summary: 'PM accepted the plan, but the draft changes nothing against prod (' + error.code + ') while this batch carries an owner instruction that never landed in the plan. The batch escalates to the human gate instead of closing empty.',
+                    questions: emptyBatchOwnerInstructions.map(text => 'This owner instruction did not land in the plan: "' + text + '" Decide: re-issue it as a fresh replan, direct the change another way, or confirm the plan should stand unchanged.'),
+                    reconcileIssues: null, at: new Date().toISOString(),
+                  },
+                };
+              }
               let discardedVersion = null;
               try { discardedVersion = versionedStore.discardDraft(); } catch { /* no open draft, or a protected revision base: leave it */ }
               return {
@@ -749,10 +816,14 @@ export function createDefaultV2Roles({
     // the takeover review), REQUIREMENTS_GATE (the decompose gate waiting
     // on human approval of the requirements document), DEBUG_HOLD (the
     // operator debug hold after PM plan acceptance), and the debugger's
-    // own terminal diagnosis.
+    // own terminal diagnosis. VERSIONED_TREE_PLAN_EMPTY_ESCALATION is
+    // deliberate too: the PM escalates an owner-directed batch whose
+    // instruction never landed (empty draft) to the instruction's own
+    // author, the one human who can settle it.
     if (legacy.state === 'NEEDS_HUMAN' && task.stage !== 'project_debugger'
       && legacy.transitionHistory?.type !== 'PM_HUMAN_DECISION'
       && legacy.transitionHistory?.type !== 'REQUIREMENTS_GATE'
+      && legacy.transitionHistory?.type !== 'VERSIONED_TREE_PLAN_EMPTY_ESCALATION'
       && legacy.transitionHistory?.type !== 'DEBUG_HOLD') {
       const retries = task.input?.planGateRetries ?? 0;
       const blockedType = legacy.transitionHistory?.type ?? null;
@@ -779,7 +850,7 @@ export function createDefaultV2Roles({
     // The PM's deliberate human gate (requirements call / takeover review
     // / debug hold) exits the executor through its own terminal, not the
     // failure path.
-    if (['PM_HUMAN_DECISION', 'REQUIREMENTS_GATE', 'DEBUG_HOLD'].includes(legacy.transitionHistory?.type)) signal = 'HUMAN_GATE';
+    if (['PM_HUMAN_DECISION', 'REQUIREMENTS_GATE', 'DEBUG_HOLD', 'VERSIONED_TREE_PLAN_EMPTY_ESCALATION'].includes(legacy.transitionHistory?.type)) signal = 'HUMAN_GATE';
     if (!signal) throw new Error(`PLAN_EXECUTOR_UNMAPPED_MOVE:${binding.state}/${state}:${stage ?? ''}`);
     const resolved = executorTransitionFromResult(task, signal);
     if (!resolved) throw new Error(`PLAN_EXECUTOR_BINDING_MISSING:${task.id}`);
@@ -1691,6 +1762,38 @@ export function createDefaultV2Roles({
         } catch {
           priorReview = null;
         }
+        // Review trail (owner brief, 2026-12-03): the PM must see what
+        // the batch went through, not only the final draft - each
+        // critic round's verdict and graded issues, each repair round's
+        // summary, and any owner instruction (LOCAL_REPLAN) the batch
+        // carries, so a draft that was repaired away from the owner's
+        // instruction is visible as exactly that.
+        let reviewTrail = [];
+        let ownerInstructions = [];
+        try {
+          const stageOf = (sibling) => String(sibling.id ?? '').split(':').pop();
+          reviewTrail = flowTasks(store, task)
+            .filter(sibling => /^(critic|repair)-\d+$/.test(stageOf(sibling)) || /^critic-(functional|nonfunctional)$/.test(stageOf(sibling)))
+            .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+            .map(sibling => {
+              const entry = latestRoleResult(sibling);
+              if (!entry) return null;
+              return {
+                stage: stageOf(sibling),
+                outcome: entry.outcome ?? null,
+                summary: entry.summary ?? null,
+                ...(Array.isArray(entry.result?.issues) ? { issues: entry.result.issues } : {}),
+              };
+            })
+            .filter(Boolean);
+          ownerInstructions = planningBatchRequests(store, task)
+            .filter(item => item.request?.purpose === 'LOCAL_REPLAN')
+            .map(item => item.request?.instruction ?? null)
+            .filter(Boolean);
+        } catch {
+          reviewTrail = [];
+          ownerInstructions = [];
+        }
         // Plan diff + derived sweep accounting (owner design,
         // 2026-11-22): assembled from the store by
         // planPayloadFromStore - the validator result names the
@@ -1725,6 +1828,7 @@ export function createDefaultV2Roles({
               : null,
           'HUMAN DECISIONS ARE AUTHORITATIVE: the payload humanDecision field carries the human\'s answer to a parked review (a debug hold or another human gate), when one exists. Follow it exactly. If it asks for any change or correction to the plan, return PLAN_REVISION_REQUIRED and carry the requested changes verbatim in result.guidance - never re-accept the unchanged plan over a correction. Accept the plan only when the decision unconditionally approves or releases it, or when no decision is present and the plan merits acceptance on its own.',
           'INHERITED CONTEXT: the payload carries priorReview (the previous review round\'s verdict and guidance) and humanDecisions (every human decision recorded on this project\'s tasks). You review in a fresh session by design: judge the CURRENT draft in the payload, not any earlier draft. Treat priorReview strictly as a checklist to verify against the current draft text - an objection whose demanded text is present in the current draft is resolved; never re-demand it. Human decisions are authoritative instructions whenever they were given, not only the decision attached to this task.',
+          'REVIEW TRAIL AND OWNER INSTRUCTIONS: the payload reviewTrail lists each critic round\'s verdict and graded issues and each repair round\'s summary for this batch, and ownerInstructions quotes any owner instruction (LOCAL_REPLAN) the batch carries. Judge the final diff against both. An owner instruction outranks critic opinion: if the diff drops, reverses, or hollows out an element an owner instruction demanded - or the trail shows the critic loop ended unresolved on an owner-directed batch - do not accept it away: return NEEDS_HUMAN with the conflict stated in result.questions, or PLAN_REVISION_REQUIRED naming the missing element.',
           'Submit the PM decision through the provider\'s structured role-result mechanism when available. Use outcome PLAN_ACCEPTED|PLAN_REVISION_REQUIRED|NEEDS_HUMAN with result.reason, result.startDelivery, optional result.guidance, and result.questions. For PLAN_ACCEPTED, result.approvedDiffHash must carry the payload planDiff.diffHash verbatim - your acceptance approves that exact diff, and an empty planDiff cannot be accepted for a batch whose purpose is to change the plan. Use NEEDS_HUMAN only when the requirements/goal themselves are the problem (unclear, contradictory, infeasible, or missing a decision only the requirements owner can make); it is honored only with concrete questions in result.questions - a question-less NEEDS_HUMAN is rejected and treated as a revision request. For any plan problem, use PLAN_REVISION_REQUIRED. Terminal prose or JSON is NOT a result; if you do not submit through the structured mechanism, the attempt fails.',
           'Delivery has a durable gate. Tech Lead/validator/critic can never start delivery. For PLAN_ACCEPTED, set result.startDelivery=true only when you explicitly authorize delivery to begin or resume now. Set it false to keep delivery gated. For an existing project whose required human review/requirements approval has not been recorded, delivery must remain gated until it has been; only a later PM review may explicitly start it.',
           'REVISION ROUND CAP: revision rounds are capped per draft lineage (5); a further rejection after the cap parks the plan for a human decision instead of spawning another replan. Write guidance that can settle the plan in one round - complete, clause-level, and final - rather than guidance that spends rounds.',
@@ -1736,6 +1840,8 @@ export function createDefaultV2Roles({
             planDiff,
             humanDecision,
             priorReview,
+            reviewTrail,
+            ownerInstructions,
             humanDecisions: inheritedHumanDecisions,
           }, null, 2),
         ].filter(Boolean).join('\n\n');
