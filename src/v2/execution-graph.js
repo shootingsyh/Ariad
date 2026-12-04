@@ -23,9 +23,22 @@ export function buildExecutionGraph(tasks) {
       addEdge(prerequisites, dependents, depId, task.id);
     }
 
-    // parentId, when present on legacy tasks, is logical structure only.
-    // Execution ordering comes exclusively from dependsOn. New artifact plans
-    // derive milestone hierarchy prerequisites into dependsOn before scheduling.
+  }
+
+  // Task-tree parentage guarantees execution order (owner decision,
+  // 2026-12-03): a task is an atomic unit that cannot complete in part,
+  // so a parent task may not run until every child beneath it has
+  // completed - each child is an implicit prerequisite of its parent,
+  // derived here by the system rather than left for planners to
+  // translate into dependsOn by hand. dependsOn carries only the extra
+  // prerequisites parentage does not imply, including cross-subtree
+  // ones. (Feature-tree parentage lives in contracts, which are never
+  // scheduled, and is unaffected.)
+  for (const task of tasks) {
+    const parent = task.parentId ? byId.get(task.parentId) : null;
+    if (!parent) continue;
+    if (graphKey(parent) !== graphKey(task)) continue;
+    addEdge(prerequisites, dependents, task.id, parent.id);
   }
 
   const indegree = new Map([...prerequisites].map(([id, deps]) => [id, deps.size]));

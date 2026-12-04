@@ -694,7 +694,7 @@ test('control tasks form independent ad-hoc graphs while delivery stays one grap
   }
 });
 
-test('logical parent-child hierarchy does not create execution dependencies', () => {
+test('task-tree parentage creates execution order: children complete before their parent (owner decision 2026-12-03)', () => {
   const tasks = [
     { id: 'ROOT', scope: 'delivery', state: 'READY' },
     { id: 'FEATURE', scope: 'delivery', parentId: 'ROOT', state: 'READY' },
@@ -702,11 +702,11 @@ test('logical parent-child hierarchy does not create execution dependencies', ()
   ];
 
   const graph = buildExecutionGraph(tasks);
-  assert.deepEqual(graph.prerequisitesOf('ROOT'), []);
-  assert.deepEqual(graph.prerequisitesOf('FEATURE'), []);
+  assert.deepEqual(graph.prerequisitesOf('ROOT'), ['FEATURE']);
+  assert.deepEqual(graph.prerequisitesOf('FEATURE'), ['LEAF']);
   assert.deepEqual(graph.prerequisitesOf('LEAF'), []);
-  assert.equal(graph.isRunnable(tasks[0]), true);
-  assert.equal(graph.isRunnable(tasks[1]), true);
+  assert.equal(graph.isRunnable(tasks[0]), false);
+  assert.equal(graph.isRunnable(tasks[1]), false);
   assert.equal(graph.isRunnable(tasks[2]), true);
 });
 
