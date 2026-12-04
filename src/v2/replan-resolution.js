@@ -1,3 +1,5 @@
+import { partitionExecutionGraphs } from './execution-graph.js';
+
 // Resolution for debugger-requested task replans (owner rule, 2026-11-05).
 //
 // When a project_debugger diagnosis returns TASK_TOO_LARGE, the target
@@ -50,4 +52,48 @@ export function resolveReplannedTasks(store, projectId, requests) {
     }
   }
   return resolved;
+}
+
+// Park release (owner brief, 2026-12-03): a task the debugger parked
+// with PARK_UNTIL_PREREQUISITES sits in WAITING_REPLAN with no
+// planning request - there is nothing to replan, so the batch resolver
+// above never touches it. The scheduler calls this each tick; a parked
+// task releases to READY once every prerequisite has completed: the
+// debugger's named prerequisiteTaskIds when it gave them, otherwise
+// the task's execution prerequisites (dependsOn plus the
+// parentage-derived ones the execution graph computes). A
+// prerequisite that never completes leaves the task visibly parked
+// rather than redispatched into a foregone failure.
+export function releaseParkedTasks(store, projectId) {
+  const released = [];
+  const all = store.listAllTasks(projectId);
+  const byId = new Map(all.map(t => [t.id, t]));
+  let graphOf = new Map();
+  try {
+    for (const { graph } of partitionExecutionGraphs(all)) {
+      for (const t of graph.tasks) graphOf.set(t.id, graph);
+    }
+  } catch {
+    graphOf = new Map();
+  }
+  for (const task of all) {
+    if (task.state !== 'WAITING_REPLAN') continue;
+    const history = task.history ?? [];
+    const routeAt = history.findLastIndex(h => h?.type === 'DEBUGGER_ROUTE' && h?.diagnosis === 'PARK_UNTIL_PREREQUISITES');
+    if (routeAt < 0) continue;
+    const resolvedAt = history.findLastIndex(h => h?.type === 'REPLAN_RESOLVED');
+    if (resolvedAt > routeAt) continue;
+    const route = history[routeAt];
+    const named = Array.isArray(route.prerequisiteTaskIds)
+      ? route.prerequisiteTaskIds.filter(id => typeof id === 'string')
+      : [];
+    const prereqIds = named.length ? named : (graphOf.get(task.id)?.prerequisitesOf(task.id) ?? []);
+    if (!prereqIds.length) continue;
+    if (!prereqIds.every(id => ['DONE', 'SKIPPED'].includes(byId.get(id)?.state))) continue;
+    store.appendTaskHistory(task.id, task.version, {
+      type: 'REPLAN_RESOLVED', disposition: 'PARK_RELEASED', at: new Date().toISOString(),
+    }, { state: 'READY', execution: null });
+    released.push({ taskId: task.id, disposition: 'PARK_RELEASED' });
+  }
+  return released;
 }

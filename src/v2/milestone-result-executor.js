@@ -176,12 +176,52 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
       // A separate diagnostic task may need to mutate its blocked task.
       // Replanning also enqueues work. Preserve those side effects until
       // they are migrated into an atomic executor operation.
+      if (outcome === 'PARK_UNTIL_PREREQUISITES') {
+        // Park is a machine verdict, not prose (owner brief, 2026-12-03):
+        // the task is sound and correctly scoped, but it cannot pass
+        // until prerequisite work owned elsewhere completes or
+        // publishes its evidence. It parks in WAITING_REPLAN with NO
+        // planning request - there is nothing to replan - and the
+        // scheduler releases it once its prerequisites (the debugger's
+        // named prerequisiteTaskIds, else its dependsOn plus
+        // parentage-derived prerequisites) are all DONE/SKIPPED.
+        // TASK_TOO_LARGE stays the split verdict; a park verdict never
+        // shares that diagnosis.
+        const blockedTaskId = task.input?.blockedTaskId ?? null;
+        const history = {
+          type: 'DEBUGGER_ROUTE', role: 'project_debugger', route: 'parked',
+          diagnosis: outcome,
+          guidance: result.result?.guidance ?? result.summary ?? null,
+          ...(Array.isArray(result.result?.prerequisiteTaskIds) ? { prerequisiteTaskIds: result.result.prerequisiteTaskIds } : {}),
+          ...(blockedTaskId ? { source: 'system_block_diagnosis' } : {}),
+          at: new Date().toISOString(),
+        };
+        if (blockedTaskId && task.input?.blockedTaskKind === TASK_KINDS.PLANNING) {
+          return {
+            state: 'DONE',
+            blockedRoute: {
+              taskId: blockedTaskId,
+              patch: { stage: 'tech_lead', state: 'READY', execution: null },
+              history,
+            },
+            transitionHistory: null,
+          };
+        }
+        return {
+          ...(blockedTaskId ? { state: 'DONE', blockedRoute: {
+            taskId: blockedTaskId,
+            patch: { stage: 'developer', state: 'WAITING_REPLAN', execution: null },
+            history,
+          } } : { state: 'WAITING_REPLAN', stage: 'developer' }),
+          transitionHistory: blockedTaskId ? null : history,
+        };
+      }
       if (outcome === 'TASK_TOO_LARGE') {
         const blockedTaskId = task.input?.blockedTaskId ?? null;
         const targetTaskId = blockedTaskId ?? task.id;
         const history = {
           type: 'DEBUGGER_ROUTE', role: 'project_debugger', route: 'tech_lead',
-          diagnosis: outcome, guidance: result.result?.guidance ?? null,
+          diagnosis: outcome, guidance: result.result?.guidance ?? result.summary ?? null,
           ...(blockedTaskId ? { source: 'system_block_diagnosis' } : {}),
           at: new Date().toISOString(),
         };

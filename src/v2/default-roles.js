@@ -1161,6 +1161,7 @@ export function createDefaultV2Roles({
           '- Size: can one role still execute all of it as one coherent task? A heterogeneous bundle (for example capture-pipeline fixes plus art-asset rework plus unrelated UI repairs) is not one task, however small each piece is.',
           '- Ownership: does every defect belong to the component and acceptance scope this task itself owns? Defects in other components that the deliverable of this task merely exposes or captures (an inconsistent art asset it screenshots, UI defects of another screen, the subsystem of another task) belong to their owners, not to this task.',
           'If the remaining work is too large for one task OR any part of it belongs to another owner, return TASK_TOO_LARGE instead of a repair route for the whole pile. In result.splitProposal, carve the work along ownership lines - one entry per successor scope: {scope, ownerTaskId (an existing task id when that owner already exists, otherwise null), ownerComponent, findings[]} - and set result.retainedScope to the part that stays in the original task (null when nothing stays). The Tech Lead splits the task from your proposal; do not send multi-owner work back to the developer of this task as one work order.',
+          'If instead the task is sound and correctly scoped but cannot pass until prerequisite work owned by other tasks completes or publishes its evidence, return PARK_UNTIL_PREREQUISITES - never TASK_TOO_LARGE, and never bury the verdict in summary prose alone. The task parks and is not redispatched; it releases automatically when its prerequisites finish. Name the blocking tasks in result.prerequisiteTaskIds when you know them, and state in result.guidance what must land before the task can pass.',
         ].join('\n');
         return prepareLlm(task, task.input?.blockedTaskId ? [
           "You are Ariad's unified Project Debugger.",
@@ -1248,6 +1249,32 @@ export function createDefaultV2Roles({
               guidance: result.result?.guidance ?? null,
               at: new Date().toISOString(),
             },
+          };
+        }
+        if (result.outcome === 'PARK_UNTIL_PREREQUISITES') {
+          // Park is a machine verdict, not prose (owner brief,
+          // 2026-12-03): the task is sound but cannot pass until
+          // prerequisite work owned elsewhere completes. It parks in
+          // WAITING_REPLAN with no planning request and releases when
+          // its prerequisites are all DONE/SKIPPED.
+          const parkHistory = {
+            type: 'DEBUGGER_ROUTE',
+            role: 'project_debugger',
+            route: 'parked',
+            diagnosis: result.outcome,
+            guidance: result.result?.guidance ?? result.summary ?? null,
+            ...(Array.isArray(result.result?.prerequisiteTaskIds) ? { prerequisiteTaskIds: result.result.prerequisiteTaskIds } : {}),
+            ...(blocked ? { source: 'system_block_diagnosis' } : {}),
+            at: new Date().toISOString(),
+          };
+          if (blocked) {
+            routeBlocked({ stage: 'developer', state: 'WAITING_REPLAN', execution: null }, parkHistory);
+            return { state: 'DONE' };
+          }
+          return {
+            stage: 'developer',
+            state: 'WAITING_REPLAN',
+            transitionHistory: parkHistory,
           };
         }
         if (result.outcome === 'TASK_TOO_LARGE') {

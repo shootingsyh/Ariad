@@ -116,3 +116,30 @@ test('debugger too-large verdict sends a blocked planning task back to its tech 
   assert.deepEqual(next.blockedRoute.patch, { stage: 'tech_lead', state: 'READY', execution: null });
   assert.equal(next.planningRequest, undefined);
 });
+
+test('debugger park verdict parks the task with no planning request', () => {
+  const next = milestoneResultTransition(task(), {
+    outcome: 'PARK_UNTIL_PREREQUISITES',
+    summary: 'Park final aggregation until the release E2E publishes.',
+    result: { prerequisiteTaskIds: ['I-release-e2e', 'T-runtime'] },
+  });
+  assert.equal(next.state, 'WAITING_REPLAN');
+  assert.equal(next.planningRequest, undefined);
+  assert.equal(next.transitionHistory.type, 'DEBUGGER_ROUTE');
+  assert.equal(next.transitionHistory.diagnosis, 'PARK_UNTIL_PREREQUISITES');
+  assert.deepEqual(next.transitionHistory.prerequisiteTaskIds, ['I-release-e2e', 'T-runtime']);
+  // The prose verdict rides along as guidance instead of being lost.
+  assert.equal(next.transitionHistory.guidance, 'Park final aggregation until the release E2E publishes.');
+});
+
+test('debugger park verdict on a blocked task parks the blocked task', () => {
+  const next = milestoneResultTransition(task({ blockedTaskId: 'T' }), {
+    outcome: 'PARK_UNTIL_PREREQUISITES',
+    result: { guidance: 'Wait for the owner evidence.' },
+  });
+  assert.equal(next.state, 'DONE');
+  assert.equal(next.blockedRoute.taskId, 'T');
+  assert.equal(next.blockedRoute.patch.state, 'WAITING_REPLAN');
+  assert.equal(next.blockedRoute.history.diagnosis, 'PARK_UNTIL_PREREQUISITES');
+  assert.equal(next.blockedRoute.history.guidance, 'Wait for the owner evidence.');
+});

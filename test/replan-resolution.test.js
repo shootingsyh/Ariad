@@ -7,7 +7,7 @@ import { SQLiteV2Store } from '../src/v2/sqlite-store.js';
 import { VersionedStore } from '../src/v2/versioned-store.js';
 import { VersionedTaskStore } from '../src/v2/versioned-task-store.js';
 import { promoteVersionedDraft } from '../src/v2/versioned-promotion.js';
-import { resolveReplannedTasks } from '../src/v2/replan-resolution.js';
+import { resolveReplannedTasks, releaseParkedTasks } from '../src/v2/replan-resolution.js';
 
 // Unit: the resolver over a minimal store double.
 function fakeStore(tasks) {
@@ -173,4 +173,64 @@ test('facade: task replaced by the split is obsoleted and the successor is sched
   assert.equal(replaced.history.at(-1).type, 'REPLAN_RESOLVED');
   assert.equal(replaced.history.at(-1).disposition, 'SPLIT_REPLACED');
   assert.equal(facade.getTask('f-2').state, 'READY');
+});
+
+// Park release: the sweep over a store double with listAllTasks.
+function parkStore(tasks) {
+  const byId = new Map(tasks.map(x => [x.id, x]));
+  return {
+    byId,
+    listAllTasks() { return [...byId.values()]; },
+    appendTaskHistory(id, version, entry, patch = {}) {
+      const task = byId.get(id);
+      assert.equal(task.version, version);
+      Object.assign(task, patch);
+      task.history = [...(task.history ?? []), entry];
+      task.version += 1;
+      return task;
+    },
+  };
+}
+const parkRoute = (extra = {}) => ({ type: 'DEBUGGER_ROUTE', role: 'project_debugger', route: 'parked', diagnosis: 'PARK_UNTIL_PREREQUISITES', ...extra });
+const parkedTask = (extra = {}) => ({ id: 'T', projectId: 'P', state: 'WAITING_REPLAN', stage: 'developer', version: 1, history: [parkRoute()], dependsOn: [], ...extra });
+
+test('park release: named prerequisites all DONE releases the task to READY', () => {
+  const store = parkStore([
+    parkedTask({ history: [parkRoute({ prerequisiteTaskIds: ['A', 'B'] })] }),
+    { id: 'A', projectId: 'P', state: 'DONE', version: 1, history: [] },
+    { id: 'B', projectId: 'P', state: 'SKIPPED', version: 1, history: [] },
+  ]);
+  assert.deepEqual(releaseParkedTasks(store, 'P'), [{ taskId: 'T', disposition: 'PARK_RELEASED' }]);
+  const task = store.byId.get('T');
+  assert.equal(task.state, 'READY');
+  assert.equal(task.history.at(-1).disposition, 'PARK_RELEASED');
+  // Idempotent: the resolution now postdates the route.
+  assert.deepEqual(releaseParkedTasks(store, 'P'), []);
+});
+
+test('park release: an unfinished named prerequisite keeps the task parked', () => {
+  const store = parkStore([
+    parkedTask({ history: [parkRoute({ prerequisiteTaskIds: ['A'] })] }),
+    { id: 'A', projectId: 'P', state: 'READY', version: 1, history: [] },
+  ]);
+  assert.deepEqual(releaseParkedTasks(store, 'P'), []);
+  assert.equal(store.byId.get('T').state, 'WAITING_REPLAN');
+});
+
+test('park release: without named prerequisites the graph decides - children gate their parent', () => {
+  const store = parkStore([
+    parkedTask({ id: 'PARENT' }),
+    { id: 'KID', projectId: 'P', state: 'DONE', version: 1, history: [], parentId: 'PARENT', dependsOn: [] },
+    { id: 'DEP', projectId: 'P', state: 'DONE', version: 1, history: [], dependsOn: [] },
+  ]);
+  store.byId.get('PARENT').dependsOn = ['DEP'];
+  assert.deepEqual(releaseParkedTasks(store, 'P'), [{ taskId: 'PARENT', disposition: 'PARK_RELEASED' }]);
+});
+
+test('park release: a TASK_TOO_LARGE park is left to the batch resolver', () => {
+  const store = parkStore([
+    parkedTask({ history: [{ type: 'DEBUGGER_ROUTE', role: 'project_debugger', route: 'tech_lead', diagnosis: 'TASK_TOO_LARGE' }] }),
+  ]);
+  assert.deepEqual(releaseParkedTasks(store, 'P'), []);
+  assert.equal(store.byId.get('T').state, 'WAITING_REPLAN');
 });

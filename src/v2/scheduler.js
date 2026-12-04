@@ -5,6 +5,7 @@ import { graphKey } from './sqlite-store.js';
 import { buildExecutionGraph, partitionExecutionGraphs } from './execution-graph.js';
 import { auditTasks, orderCandidates } from './dispatch-fairness.js';
 import { createNextPlanningBatch, isPlannerTask } from './planner-flow.js';
+import { releaseParkedTasks } from './replan-resolution.js';
 import { applyTaskEvent } from './state-machine.js';
 import { developerTaskPolicyFailure, isApprovalGateTask } from './developer-task-policy.js';
 import { controlTaskPolicyFailure, isAdhocAnalysis, queueOfTask, scopeOfTask, TASK_KINDS } from './control-task-policy.js';
@@ -73,6 +74,7 @@ export class V2Scheduler {
     if (!adhocOnly) {
       this.store.reconcileAssignedIssues?.(projectId);
       this.#settlePlanningBatches(projectId);
+      releaseParkedTasks(this.store, projectId);
     }
 
     if (!adhocOnly && this.store.hasUnplannedPlanningRequests(projectId)) {
