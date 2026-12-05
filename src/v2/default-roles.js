@@ -1137,6 +1137,7 @@ export function createDefaultV2Roles({
     ux_reviewer: {
       prepare: ({ task }) => prepareLlm(task, [
         'You are the independent UX reviewer. Evaluate only the task UX acceptance criteria against real rendered UI evidence (screenshots/video), interaction flows, accessibility and visual consistency.',
+        'A functional pass is not a visual pass. Judge whether the rendered result actually looks good: designed, coherent, and at the quality bar of a product that could be sold - not merely correct, unobstructed, and legible. Placeholder-grade visuals (plain unadorned boxes, bare text-only tiles, debug-style widgets, styling that clashes with the surrounding UI) are NOT_PASS even when every functional criterion passes; name specifically what looks unfinished, crude, or out of place.',
         'Do not infer visual PASS from source code alone. Return NOT_PASS with specific missing evidence or defects when UX cannot be verified.',
         'Do not modify implementation or project plans. Return PASS or NOT_PASS through the structured role-result tool.',
         deliveryRoleSuffix('ux_reviewer'),
