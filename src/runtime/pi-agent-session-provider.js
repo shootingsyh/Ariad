@@ -33,7 +33,7 @@ const REVIEWER_MUTATING_TOOLS = new Set(['edit', 'write', 'ariad_memory_write'])
 // The only sessions allowed to write the human-approved requirements
 // document: the PM, while running a requirements-authoring task.
 const REQUIREMENTS_AUTHOR_PURPOSES = new Set(['REQUIREMENTS_AUTHORING', 'LOCAL_REPLAN_REQUIREMENTS']);
-export const ARIAD_DELIVERY_SYSTEM_PROMPT = 'You are an Ariad execution agent. The canonical task artifact in the user message is authoritative. Follow the active role protocol, obey runtime tool policy, use tools as needed, and finish by calling ariad_role_result exactly once. Your file writes are confined to this project workspace: never edit Ariad itself or other projects - report such defects instead of fixing them. Never open or modify the Ariad state databases (.ariad/*.db) through any tool or command: task and plan data are changed only by the Tech Lead through the planning tools, so if a task appears to require a state-database change, escalate with ariad_report_issue instead of doing it yourself.';
+export const ARIAD_DELIVERY_SYSTEM_PROMPT = 'You are an Ariad execution agent. The canonical task artifact in the user message is authoritative. Follow the active role protocol, obey runtime tool policy, use tools as needed, and finish by calling ariad_role_result exactly once. Your file writes are confined to this project workspace: never edit Ariad itself or other projects - report such defects instead of fixing them. Never open or modify the Ariad state databases (.ariad/*.db) or the human-approval ledger (.ariad/docs/approvals.json) through any tool or command: approvals are recorded only by the operator CLI, and task and plan data are changed only by the Tech Lead through the planning tools, so if a task appears to require a state-database change, escalate with ariad_report_issue instead of doing it yourself.';
 
 const DEFAULT_CODEX_QUOTA_FALLBACK = 'meta/muse-spark-1.2-contributor';
 
@@ -469,6 +469,18 @@ export function bashStateDbReference(command) {
   return match ? match[0] : null;
 }
 
+// The human-approval ledger gets the same bash treatment: a role
+// session that cannot reach it through the file tools must not reach
+// it through an interpreter either (2026-12-06: a planning session
+// wrote a fabricated approval into it to pass its own gate).
+const ARIAD_APPROVALS_BASH_RE = /\bapprovals\.json\b/i;
+
+export function bashApprovalsReference(command) {
+  if (typeof command !== 'string') return null;
+  const match = command.match(ARIAD_APPROVALS_BASH_RE);
+  return match ? match[0] : null;
+}
+
 export function deliveryToolPolicy(role, toolName, context = {}) {
   // Ariad state protection (2026-11-03 incident): a role session used the
   // built-in edit/write tools on .ariad/state2.db as a binary file and
@@ -503,6 +515,17 @@ export function deliveryToolPolicy(role, toolName, context = {}) {
       const isAuditLog = base === 'debug-ops.jsonl' || base === 'control-actions.jsonl';
       if (inAriad && isAuditLog && toolName !== 'read') {
         return { block: true, reason: `PROTECTED_ARIAD_AUDIT: ${toolName} on ${rel} is denied - .ariad/${base} is an append-only audit log written only by the Ariad system, never by a role session.` };
+      }
+      // Approval ledger protection (2026-12-06 incident): a planning
+      // session wrote a fabricated human approval for its own UX
+      // design outline into .ariad/docs/approvals.json - approvedBy
+      // 'human-cli', timestamped in the future - to pass the gate it
+      // was supposed to stop at. The ledger is written only by the
+      // operator CLI (recordRequirementsApproval /
+      // recordUxDesignApproval in project-docs.js, which runs outside
+      // role sessions); no role reads or writes it through tools.
+      if (rel === '.ariad/docs/approvals.json') {
+        return { block: true, reason: `PROTECTED_ARIAD_APPROVALS: ${toolName} on ${rel} is denied - the human-approval ledger is written only by the operator CLI (ariad project approve-requirements / approve-ux-design), never by a role session.` };
       }
       // Requirements document protection (2026-11-15 incident): the
       // human-approved REQUIREMENTS.md is hash-pinned (project-docs.js),
@@ -546,6 +569,10 @@ export function deliveryToolPolicy(role, toolName, context = {}) {
     const dbRef = bashStateDbReference(command);
     if (dbRef) {
       return { block: true, reason: `PROTECTED_ARIAD_STATE: bash never touches the Ariad state database (${dbRef}). Task and plan data are changed only by the Tech Lead through the planning tools; if this task seems to require a state change, stop and escalate with ariad_report_issue instead.` };
+    }
+    const approvalsRef = bashApprovalsReference(command);
+    if (approvalsRef) {
+      return { block: true, reason: `PROTECTED_ARIAD_APPROVALS: bash never touches the human-approval ledger (${approvalsRef}). Approvals are recorded only by the operator CLI (ariad project approve-requirements / approve-ux-design); if this task seems to require an approval, stop and escalate instead.` };
     }
   }
   if (role === 'tech_lead' && (toolName === 'edit' || toolName === 'write')) {

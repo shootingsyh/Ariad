@@ -43,6 +43,12 @@ export function registerAriadProjectTools(pi, { workspace, projectStoreFile = nu
     if ((rel === '.ariad' || rel.startsWith('.ariad/')) && /\.db(?:-wal|-shm|-journal)?$/i.test(base)) {
       throw new Error(`PROTECTED_ARIAD_STATE: ${rel} is an Ariad state database and is never a file-tool target; use the Ariad tools (ariad_tree_patch for the spec tree) instead`);
     }
+    // Same protection for the human-approval ledger (2026-12-06
+    // incident): approvals are recorded only by the operator CLI,
+    // never through a role session's file tools.
+    if (rel === '.ariad/docs/approvals.json') {
+      throw new Error('PROTECTED_ARIAD_APPROVALS: .ariad/docs/approvals.json is the human-approval ledger, written only by the operator CLI (ariad project approve-requirements / approve-ux-design); it is never a file-tool target');
+    }
     return path;
   };
   // The project's language server belongs to the project runtime and

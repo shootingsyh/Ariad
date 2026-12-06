@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bashStateDbReference, deliveryToolPolicy } from '../src/runtime/pi-agent-session-provider.js';
+import { bashApprovalsReference, bashStateDbReference, deliveryToolPolicy } from '../src/runtime/pi-agent-session-provider.js';
 import { ariadStateDbRefInTask } from '../src/v2/state-db-refs.js';
 import { SQLiteV2Store } from '../src/v2/sqlite-store.js';
 import { VersionedStore } from '../src/v2/versioned-store.js';
@@ -120,4 +120,32 @@ test('issue queue: a triaged fix targeting the state database is refused', (t) =
     /targets the Ariad state database/,
   );
   assert.notEqual(runtime.getIssue(issue.id).state, 'ASSIGNED');
+});
+
+// --- the human-approval ledger is protected the same way (2026-12-06) ---
+
+test('bash: writing the approval ledger is detected', () => {
+  assert.equal(bashApprovalsReference('python3 -c "import json; json.dump({}, open(\'.ariad/docs/approvals.json\',\'w\'))"'), 'approvals.json');
+  assert.equal(bashApprovalsReference('cat .ariad/docs/approvals.json'), 'approvals.json');
+  assert.equal(bashApprovalsReference('ls docs/ && npm test'), null);
+});
+
+test('policy: no role reads or writes the approval ledger through file tools', () => {
+  for (const role of ['pm', 'tech_lead', 'developer', 'artist']) {
+    for (const toolName of ['read', 'edit', 'write']) {
+      const v = deliveryToolPolicy(role, toolName, { ...ws, input: { path: '.ariad/docs/approvals.json' } });
+      assert.equal(v?.block, true, `${role}/${toolName}`);
+      assert.match(v.reason, /PROTECTED_ARIAD_APPROVALS/);
+    }
+  }
+});
+
+test('policy: bash touching the approval ledger is blocked', () => {
+  const v = deliveryToolPolicy('pm', 'bash', { ...ws, input: { command: 'python3 -c "import json; d=json.load(open(\'.ariad/docs/approvals.json\'))"' } });
+  assert.equal(v?.block, true);
+  assert.match(v.reason, /PROTECTED_ARIAD_APPROVALS/);
+});
+
+test('policy: the UX design outline itself stays writable by its author', () => {
+  assert.equal(deliveryToolPolicy('pm', 'write', { ...ws, input: { path: '.ariad/docs/UX_DESIGN.md' } }), null);
 });
