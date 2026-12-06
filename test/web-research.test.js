@@ -120,10 +120,13 @@ test('fetchWebPage returns truncated text plus image urls', async () => {
   await assert.rejects(() => fetchWebPage('file:///etc/passwd', { fetchImpl: async () => stubResponse({}) }), /WEB_FETCH_URL_MUST_BE_HTTP/);
 });
 
-test('only the PM tier receives the web research tools', () => {
+test('only the PM tier and the artist receive the web research tools', () => {
   const pm = piToolsForTask({ role: 'pm', taskKind: 'PLANNING_TASK' });
   assert.equal(pm.includes('ariad_web_search'), true);
   assert.equal(pm.includes('ariad_web_fetch'), true);
+  const artist = piToolsForTask({ role: 'artist', taskKind: 'ART_TASK' });
+  assert.equal(artist.includes('ariad_web_search'), true, 'artist must have web search');
+  assert.equal(artist.includes('ariad_web_fetch'), true, 'artist must have web fetch');
   for (const role of ['tech_lead', 'tech_lead_critic', 'plan_validator', 'project_debugger', 'developer', 'reviewer']) {
     const tools = piToolsForTask({ role, taskKind: 'PLANNING_TASK' });
     assert.equal(tools.includes('ariad_web_search'), false, `${role} must not have web search`);

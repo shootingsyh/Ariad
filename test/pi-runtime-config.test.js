@@ -171,7 +171,7 @@ test('planning roles get minimal tool tiers and bash stays confined to the works
   for (const forbidden of ['bash', 'ariad_planner_patch', 'ariad_tree_patch']) assert.equal(pmTools.includes(forbidden), false, `pm must not have ${forbidden}`);
   const unknown = piToolsForTask({ role: 'some_future_role', taskKind: 'MILESTONE_TASK' });
   assert.equal(unknown.includes('bash'), false, 'unknown roles default to the read tier');
-  assert.deepEqual(piToolsForTask({ role: 'artist', taskKind: 'MILESTONE_TASK' }), [...ARIAD_PI_DELIVERY_TOOLS]);
+  assert.deepEqual(piToolsForTask({ role: 'artist', taskKind: 'MILESTONE_TASK' }), [...ARIAD_PI_DELIVERY_TOOLS, 'ariad_web_search', 'ariad_web_fetch']);
 
   const ws = { workspace: '/tmp/ariad-proj' };
   assert.equal(deliveryToolPolicy('developer', 'bash', { ...ws, input: { command: 'npm test' } }), null);

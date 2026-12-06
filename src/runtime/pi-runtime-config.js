@@ -136,7 +136,15 @@ const PI_PLANNING_READ_ROLES = Object.freeze(['tech_lead_critic', 'plan_validato
 
 export function piToolsForTask({ role, taskKind } = {}) {
   if (taskKind === 'ADHOC_ANALYSIS') return [...ARIAD_PI_REVIEW_TOOLS];
-  if (PI_EXECUTION_ROLES.includes(role)) return [...ARIAD_PI_DELIVERY_TOOLS];
+  if (PI_EXECUTION_ROLES.includes(role)) {
+    const tools = [...ARIAD_PI_DELIVERY_TOOLS];
+    // The artist researches current practice on the open web before it
+    // produces (owner directive, 2026-12-06): which models, workflows and
+    // techniques are latest, stable and effective is external knowledge -
+    // the same reason the PM tier carries the web research tools.
+    if (role === 'artist') tools.push('ariad_web_search', 'ariad_web_fetch');
+    return tools;
+  }
   // Reviewer keeps the shared delivery declaration set (stable provider
   // prefix across Dev -> Test -> Review); runtime tool policy blocks its
   // mutating tools AND bash, so the declaration is not the capability.
