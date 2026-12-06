@@ -103,6 +103,23 @@ export class StandaloneProjectRuntime {
       this.store = new VersionedTaskStore(this.store);
     }
 
+    // The manifest (project.json) is the source of truth for the art
+    // pipeline flag, but the scheduler reads the project from the
+    // store, which never receives it: set-art-pipeline writes only
+    // the manifest, so the residency gate saw artPipeline as undefined
+    // and the media window could never open, no matter how many
+    // ART_TASKs were pending (owner rule, 2026-12-06). Sync the
+    // manifest flag into the store record here, at runtime
+    // construction (project start); the flag can only change while
+    // the project is stopped, so every start re-syncs it.
+    const manifestArtPipeline = project.artPipeline?.enabled === true ? { enabled: true } : { enabled: false };
+    const storedProject = this.store.getProject(project.id);
+    if (storedProject && JSON.stringify(storedProject.artPipeline ?? null) !== JSON.stringify(manifestArtPipeline)) {
+      try {
+        this.store.updateProject(project.id, storedProject.version, { artPipeline: manifestArtPipeline });
+      } catch { /* a failed sync degrades to the next start */ }
+    }
+
     // db-history (opt-in per project): a session rides the shared
     // store connection; the repo's pre-commit hook drains it into
     // .ariad/db-history on every project commit.

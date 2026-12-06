@@ -9,6 +9,7 @@ import { V2Scheduler } from '../src/v2/scheduler.js';
 import { RoleRegistry } from '../src/v2/role-registry.js';
 import { ProviderRegistry } from '../src/v2/provider-registry.js';
 import { ResourcePool } from '../src/v2/resource-pool.js';
+import { StandaloneProjectRuntime } from '../src/runtime/standalone-project-runtime.js';
 import {
   artDemandByMedia,
   blockedArtByMedia,
@@ -182,4 +183,46 @@ test('dormant without residency ops: art dispatches flat, no gate', async () => 
     assert.equal(store.getTask('A1').state, 'WORKING');
     assert.equal(store.getProject('P').serviceResidency ?? null, null);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Regression (2026-12-06): set-art-pipeline writes only the manifest
+// (project.json), but the scheduler reads the project from the store -
+// the flag never reached the store, so the residency gate saw
+// artPipeline as undefined and the media window could never open.
+// The runtime must sync the manifest flag into the store record at
+// construction (project start).
+test('runtime construction syncs the manifest artPipeline flag into the store project record', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ariad-art-flag-'));
+  try {
+    const runtime = new StandaloneProjectRuntime({
+      project: {
+        id: 'flag-probe', workspace: dir, stateDb: join(dir, 'state.db'),
+        goal: 'probe', mode: 'TAKEOVER', versionedTree: true,
+        artPipeline: { enabled: true },
+      },
+      provider: { id: 'fake', start: async () => {}, poll: async () => null, cancel: async () => {} },
+      resolveRoleModel: () => null,
+    });
+    try {
+      assert.equal(runtime.store.getProject('flag-probe').artPipeline?.enabled, true);
+    } finally {
+      runtime.close();
+    }
+    const disabled = new StandaloneProjectRuntime({
+      project: {
+        id: 'flag-probe-off', workspace: dir, stateDb: join(dir, 'state-off.db'),
+        goal: 'probe', mode: 'TAKEOVER', versionedTree: true,
+        artPipeline: { enabled: false },
+      },
+      provider: { id: 'fake', start: async () => {}, poll: async () => null, cancel: async () => {} },
+      resolveRoleModel: () => null,
+    });
+    try {
+      assert.equal(disabled.store.getProject('flag-probe-off').artPipeline?.enabled, false);
+    } finally {
+      disabled.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
