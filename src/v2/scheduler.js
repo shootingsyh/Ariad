@@ -221,10 +221,16 @@ export class V2Scheduler {
     const deliveryEnabled = project.deliveryEnabled !== false;
     const isUnifiedDiagnostic = task =>
       task.stage === 'project_debugger' && scopeOfTask(task) === 'control' && Boolean(task.input?.blockedTaskId);
+    // An open media residency's batch keeps running even while
+    // planning is active: the batch was snapshotted when the window
+    // opened, and planning does not contend for the GPU.
+    const openBatchIds = project?.serviceResidency?.service === 'media'
+      ? new Set(project.serviceResidency.batchTaskIds ?? [])
+      : new Set();
     let schedulableTasks = adhocOnly
       ? allTasks.filter(isAdhocAnalysis)
       : planningBlocked
-        ? allTasks.filter(task => isPlannerTask(task) || isUnifiedDiagnostic(task) || isAdhocAnalysis(task) || [TASK_KINDS.NODE_PLANNING, TASK_KINDS.GLOBAL_REVIEW].includes(task.taskKind))
+        ? allTasks.filter(task => isPlannerTask(task) || isUnifiedDiagnostic(task) || isAdhocAnalysis(task) || [TASK_KINDS.NODE_PLANNING, TASK_KINDS.GLOBAL_REVIEW].includes(task.taskKind) || openBatchIds.has(task.id))
         : allTasks.filter(task =>
             (!isPlannerTask(task) || isUnifiedDiagnostic(task))
             && (scopeOfTask(task) !== 'delivery' || deliveryEnabled)
@@ -240,12 +246,16 @@ export class V2Scheduler {
     }
     // Service residency: manage the GPU residency before building
     // candidates. An open media residency gates the dispatch loop
-    // below; a new one opens only when delivery could actually run
-    // (planning settled, delivery enabled, not paused).
+    // below. A new window opens on the residency triggers alone
+    // (batch size / max wait / blocked consumer / idle machine):
+    // planning activity does not veto it - planning runs on cloud
+    // roles, never contends for the GPU, and the batch is a snapshot
+    // taken at open time (owner rule, 2026-12-06). A human-gate
+    // delivery pause still holds windows shut.
     let mediaResidency = null;
     if (this.residency && !adhocOnly && project.artPipeline?.enabled === true) {
       mediaResidency = await this.#manageResidency(projectId, allTasks, localHolder, {
-        mayOpen: !planningBlocked && !pauseDelivery && deliveryEnabled,
+        mayOpen: !pauseDelivery && deliveryEnabled,
       });
     }
     const candidates = [];
