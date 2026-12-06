@@ -140,7 +140,7 @@ export function piToolsForTask({ role, taskKind } = {}) {
   // Reviewer keeps the shared delivery declaration set (stable provider
   // prefix across Dev -> Test -> Review); runtime tool policy blocks its
   // mutating tools AND bash, so the declaration is not the capability.
-  if (role === 'reviewer' || role === 'ux_reviewer') return [...ARIAD_PI_DELIVERY_TOOLS];
+  if (role === 'reviewer' || role === 'ux_reviewer' || role === 'art_reviewer') return [...ARIAD_PI_DELIVERY_TOOLS];
   if (role === 'tech_lead') return [...ARIAD_PI_PLANNING_WRITE_TOOLS];
   if (role === 'pm') return [...ARIAD_PI_PM_DOC_TOOLS];
   if (PI_PLANNING_READ_ROLES.includes(role)) return [...ARIAD_PI_PLANNING_READ_TOOLS];

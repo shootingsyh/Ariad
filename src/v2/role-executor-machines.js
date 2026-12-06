@@ -18,6 +18,23 @@ export const milestoneMachine = defineExecutorMachine({
   },
 });
 
+// Art pipeline (design v2): an ART_TASK is production only - artist
+// produces, art_reviewer judges the files against the contract, and the
+// debugger is the escalation route, mirroring the milestone machine's
+// shape without the code stages (no developer/test_engineer/tester:
+// ART_TASKs have no code and no test plan).
+export const artMachine = defineExecutorMachine({
+  id: 'art-executor', version: 1, initial: 'ARTIST',
+  states: {
+    ARTIST: { operation: 'runArtist', transitions: { PASS: 'ART_REVIEW', RETRY: 'ARTIST', ESCALATE: 'DEBUG' } },
+    ART_REVIEW: { operation: 'runArtReviewer', transitions: { PASS: 'COMPLETE', RETRY: 'ARTIST', ESCALATE: 'DEBUG' } },
+    DEBUG: { operation: 'runDebugger', transitions: { REPAIRED: 'ARTIST', ROUTE_ARTIST: 'ARTIST', ROUTE_PM: 'PM', WAIT_REPLAN: 'REPLAN_PENDING', NEEDS_HUMAN: 'FAILED' } },
+    PM: { operation: 'runPM', transitions: { PASS: 'ARTIST', NEEDS_HUMAN: 'FAILED' } },
+    REPLAN_PENDING: {},
+    COMPLETE: {}, FAILED: {},
+  },
+});
+
 export const subPlanMachine = defineExecutorMachine({
   id: 'sub-plan-executor', version: 1, initial: 'PLAN',
   states: {

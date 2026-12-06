@@ -185,7 +185,10 @@ export class AriadService {
   async ensureRunning(name, audit = {}) {
     const current = this.manager.status(name);
     requireCompleteRoleModels(current.roleModels ?? {}, {
-      roles: requiredModelRoles({ artistEnabled: current.features?.artist?.enabled !== false }),
+      roles: requiredModelRoles({
+        artistEnabled: current.features?.artist?.enabled !== false,
+        artPipelineEnabled: current.artPipeline?.enabled === true,
+      }),
     });
     requireRuntimeDependencies();
     this.codeCapabilities.set(current.id, inspectProjectCodeCapabilities(current.workspace));
@@ -270,7 +273,10 @@ export class AriadService {
   async ensureResumed(name, audit = {}) {
     const current = this.manager.status(name);
     requireCompleteRoleModels(current.roleModels ?? {}, {
-      roles: requiredModelRoles({ artistEnabled: current.features?.artist?.enabled !== false }),
+      roles: requiredModelRoles({
+        artistEnabled: current.features?.artist?.enabled !== false,
+        artPipelineEnabled: current.artPipeline?.enabled === true,
+      }),
     });
     requireRuntimeDependencies();
     this.codeCapabilities.set(current.id, inspectProjectCodeCapabilities(current.workspace));

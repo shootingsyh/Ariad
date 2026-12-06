@@ -2,7 +2,7 @@ import { runAutomatedRegression } from '../runtime/automated-regression.js';
 import { deriveExecutionHandoff } from '../runtime/role-run-prompt.js';
 import { buildTaskContextArtifact, writeTaskContextArtifact } from '../runtime/task-context-artifact.js';
 import { acceptanceCriteriaForTask, acceptanceCriterionIds } from './acceptance.js';
-import { artCapabilityRecommendations, requiredArtCapabilities } from './art-capabilities.js';
+import { artCapabilityRecommendations, artSpecForTask, requiredArtCapabilities } from './art-capabilities.js';
 import { validatePlanAutonomy } from './autonomy.js';
 import { TASK_KINDS, scopeOfTask } from './control-task-policy.js';
 import { docsRegimeAdopted, requirementsStatus, validateFeatureDocs } from './project-docs.js';
@@ -114,6 +114,7 @@ export function createDefaultV2Roles({
   workspace,
   sourceControl = null,
   uxReviewEnabled = false,
+  artPipelineEnabled = false,
   debugHoldAfterPlanReview = false,
   enqueuePlanning = null,
   reportIssue = null,
@@ -187,7 +188,7 @@ export function createDefaultV2Roles({
                 },
               });
               return {
-                stage: 'developer',
+                stage: task.taskKind === TASK_KINDS.ART_TASK ? 'artist' : 'developer',
                 state: 'WAITING_REPLAN',
                 transitionHistory: {
                   type: 'PRODUCT_DECISION',
@@ -896,6 +897,7 @@ export function createDefaultV2Roles({
           roleModelRef: modelRef,
           roleModels: { [task.stage]: modelRef },
         } : {}),
+        ...(artPipelineEnabled ? { artPipelineEnabled: true } : {}),
         ...(persistentSessionKey ? { sessionKey: persistentSessionKey } : {}),
         ...extra,
         ...(sharedDeliveryContext ? {
@@ -1035,16 +1037,22 @@ export function createDefaultV2Roles({
   const roleDefinitions = {
     artist: {
       prepare: ({ task }) => {
-        const art = task.art ?? task.input?.art ?? null;
+        const art = artSpecForTask(task);
         const capabilities = requiredArtCapabilities(art ?? { required: true, media: [] });
-        return prepareLlm(task, ARTIST_PROMPT, {
+        const prompt = task.taskKind === TASK_KINDS.ART_TASK
+          ? ARTIST_PROMPT + ' This task is an ART_TASK: produce exactly the contract outputs named in the payload contract (target path, format, dimensions or duration, style references) and nothing else. Do not modify game code, scenes, or integration state - integration belongs to the consumer tasks.'
+          : ARTIST_PROMPT;
+        return prepareLlm(task, prompt, {
           art,
+          artContract: art?.contract ?? null,
           capabilityRequirements: capabilities,
           capabilityRecommendations: artCapabilityRecommendations(capabilities),
         });
       },
-      transition: ({ result }) => {
-        if (result.outcome === 'PASS') return { stage: 'developer', state: 'READY' };
+      transition: ({ task, result }) => {
+        if (result.outcome === 'PASS') return task.taskKind === TASK_KINDS.ART_TASK
+          ? { stage: 'art_reviewer', state: 'READY' }
+          : { stage: 'developer', state: 'READY' };
         return {
           stage: 'project_debugger',
           state: 'READY',
@@ -1164,6 +1172,54 @@ export function createDefaultV2Roles({
           type: 'SYSTEM_INTERRUPTION', role: 'source_control',
           failure: finalized.failure ?? 'SOURCE_CONTROL_FAILED', at: new Date().toISOString(),
         } };
+      },
+    },
+
+    // Art pipeline (design v2): the ux_reviewer analogue for artifacts.
+    // Judges the produced files against the ART_TASK contract; a
+    // contract that cannot be judged is a planning defect and goes
+    // back to the Tech Lead, never an artist failure. The role is
+    // registered unconditionally (its model binding is pinned to a
+    // cloud model - see role-models.js) but only ART_TASKs ever route
+    // to it, and those exist only when a project enables artPipeline.
+    art_reviewer: {
+      prepare: ({ task }) => {
+        const art = artSpecForTask(task);
+        return prepareLlm(task, [
+          'You are the independent art reviewer. Judge the produced artifact files themselves against the task contract outputs (target path, format, dimensions or duration, style references, acceptance points).',
+          'File existence is not evidence: open and inspect every contract output (view the image, probe the media) and check it against the contract before judging. A file that merely exists at the right path proves nothing about its format, dimensions, or content.',
+          'Return PASS only when every contract output satisfies its format, dimensions, style references, and acceptance points. Return NOT_PASS naming the specific defective outputs and defects when production missed the contract.',
+          'Return CONTRACT_DEFECT when the contract itself is under-specified: an output without a checkable path, format, or dimensions, or acceptance points that no file inspection could settle. A contract defect is a planning defect returned to the Tech Lead; it is not an artist failure.',
+          'Do not modify any file, do not commission new production, and do not judge integration - integration is verified in situ by the application-layer roles. Submit PASS, NOT_PASS, or CONTRACT_DEFECT through the structured role-result tool.',
+        ].join('\n'), {
+          art,
+          artContract: art?.contract ?? null,
+          evidenceArtifactRoot: artifactRoot ? resolve(artifactRoot, 'tester') : null,
+        });
+      },
+      transition: ({ task, result }) => {
+        if (result.outcome === 'PASS') return { state: 'DONE' };
+        if (result.outcome === 'CONTRACT_DEFECT') {
+          return {
+            stage: 'artist',
+            state: 'WAITING_REPLAN',
+            planningRequest: {
+              id: 'art-contract-replan:' + task.id + ':' + task.version,
+              request: {
+                purpose: 'REPLAN_TASK', taskId: task.id,
+                diagnosis: result.result ?? { summary: result.summary ?? null },
+              },
+            },
+            transitionHistory: {
+              type: 'ART_CONTRACT_DEFECT', role: 'art_reviewer',
+              summary: result.summary ?? 'Art contract is under-specified; returned to the Tech Lead as a planning defect.',
+              at: new Date().toISOString(),
+            },
+          };
+        }
+        return failureCount(task) >= 3
+          ? { stage: 'project_debugger', state: 'READY' }
+          : { stage: 'artist', state: 'READY' };
       },
     },
 

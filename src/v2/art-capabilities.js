@@ -17,6 +17,25 @@ export function requiredArtCapabilities(art = {}) {
   ))];
 }
 
+// The art spec a role session works from, for either task shape: an
+// ordinary task's `art` field, or an ART_TASK's contract (art pipeline
+// design v2 - the contract IS the spec: media type plus outputs whose
+// paths are the deliverables).
+export function artSpecForTask(task) {
+  if (task?.taskKind === 'ART_TASK') {
+    const contract = task.contract ?? task.input?.contract ?? null;
+    const mediaType = task.mediaType ?? contract?.mediaType ?? null;
+    const outputs = Array.isArray(contract?.outputs) ? contract.outputs : [];
+    return {
+      required: true,
+      media: mediaType ? [mediaType] : [],
+      deliverables: outputs.map(output => output?.path).filter(path => typeof path === 'string' && path),
+      contract,
+    };
+  }
+  return task?.art ?? task?.input?.art ?? null;
+}
+
 export function artCapabilityRecommendations(capabilities = []) {
   return capabilities.map(capability => ({
     capability,

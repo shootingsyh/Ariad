@@ -1,5 +1,5 @@
 import { isDeliveryKind, TASK_KINDS } from './control-task-policy.js';
-import { milestoneMachine, subPlanMachine, adhocMachine, planMachine } from './role-executor-machines.js';
+import { milestoneMachine, artMachine, subPlanMachine, adhocMachine, planMachine } from './role-executor-machines.js';
 
 // Boundary between persisted v2 role names and executor-owned DSL states.
 // Do not infer success from a role name: the role result is evaluated by the
@@ -13,6 +13,9 @@ const SUB_PLAN_STAGES = Object.freeze({
   tech_lead_critic: 'CRITIQUE', project_debugger: 'DEBUG',
 });
 const ADHOC_STAGES = Object.freeze({ tech_lead: 'ANALYZE' });
+const ART_STAGES = Object.freeze({
+  artist: 'ARTIST', art_reviewer: 'ART_REVIEW', project_debugger: 'DEBUG', pm: 'PM',
+});
 const PLAN_STAGES = Object.freeze({
   tech_lead: 'PLAN', plan_validator: 'VALIDATE',
   tech_lead_critic: 'CRITIQUE', pm: 'PM_REVIEW',
@@ -23,7 +26,9 @@ const PLAN_STAGES = Object.freeze({
 export function roleExecutorBinding(task) {
   const kind = task.taskKind;
   let machine, stages;
-  if (isDeliveryKind(kind)) {
+  if (kind === TASK_KINDS.ART_TASK) {
+    machine = artMachine; stages = ART_STAGES;
+  } else if (isDeliveryKind(kind)) {
     machine = milestoneMachine; stages = MILESTONE_STAGES;
   } else if (kind === TASK_KINDS.ADHOC_ANALYSIS) {
     machine = adhocMachine; stages = ADHOC_STAGES;

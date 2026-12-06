@@ -30,6 +30,10 @@ const DELIVERY_RESULT_STAGES = new Set([
   'developer', 'test_engineer', 'tester', 'reviewer', 'ux_reviewer', 'project_debugger',
 ]);
 
+// ART_TASK stages with a dedicated executor route. The 'pm' stage an
+// escalated art task can land on keeps the PM role's own transition.
+const ART_RESULT_STAGES = new Set(['artist', 'art_reviewer', 'project_debugger']);
+
 // Scheduler completion gate (owner rule, 2026-11-14): a delivery task
 // whose latest UX verdict is NOT_PASS must not reach DONE through another
 // stage's PASS. Observed failure: T-store-materials was closed on a
@@ -87,6 +91,11 @@ export class RoleResultDispatcher {
       [TASK_KINDS.FEATURE_TASK]: milestone,
       [TASK_KINDS.INTEGRATION_TASK]: milestone,
       [TASK_KINDS.DIAGNOSTIC]: milestone,
+      // uxReviewEnabled only steers the milestone 'reviewer' stage,
+      // which ART_TASKs never enter.
+      [TASK_KINDS.ART_TASK]: (task, result) => (ART_RESULT_STAGES.has(task.stage)
+        ? milestoneResultTransition(task, result, { uxReviewEnabled: false })
+        : null),
     };
   }
 

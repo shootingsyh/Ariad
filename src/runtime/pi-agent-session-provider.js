@@ -28,7 +28,7 @@ import {
 import { globalPiModelsPath, readPiModelsConfig } from './config-service.js';
 
 const RESULT_TOOL = 'ariad_role_result';
-const DELIVERY_ROLES = new Set(['developer', 'test_engineer', 'tester', 'artist', 'reviewer', 'ux_reviewer']);
+const DELIVERY_ROLES = new Set(['developer', 'test_engineer', 'tester', 'artist', 'reviewer', 'ux_reviewer', 'art_reviewer']);
 const REVIEWER_MUTATING_TOOLS = new Set(['edit', 'write', 'ariad_memory_write']);
 // The only sessions allowed to write the human-approved requirements
 // document: the PM, while running a requirements-authoring task.
@@ -69,6 +69,7 @@ const ROLE_RESULT_OUTCOMES = Object.freeze({
   tester: ['PASS', 'NOT_PASS'],
   reviewer: ['PASS', 'NOT_PASS'],
   ux_reviewer: ['PASS', 'NOT_PASS'],
+  art_reviewer: ['PASS', 'NOT_PASS', 'CONTRACT_DEFECT'],
   project_debugger: [
     'RETRY_WITH_GUIDANCE',
     'WRONG_IMPLEMENTATION_APPROACH',
@@ -519,12 +520,12 @@ export function deliveryToolPolicy(role, toolName, context = {}) {
       }
     }
   }
-  if ((role === 'reviewer' || role === 'ux_reviewer') && REVIEWER_MUTATING_TOOLS.has(toolName)) {
+  if ((role === 'reviewer' || role === 'ux_reviewer' || role === 'art_reviewer') && REVIEWER_MUTATING_TOOLS.has(toolName)) {
     return { block: true, reason: `Ariad reviewer runtime policy denies mutating tool: ${toolName}` };
   }
   if (toolName === 'bash') {
     const command = context.input?.command;
-    if (role === 'reviewer' || role === 'ux_reviewer') {
+    if (role === 'reviewer' || role === 'ux_reviewer' || role === 'art_reviewer') {
       // Reviewer bash exists for git finalization only (see the reviewer
       // protocol): every command segment must be an allowed git call.
       if (typeof command !== 'string' || !command.trim()) {
@@ -704,6 +705,17 @@ export function readProjectMcpServers(agentDir) {
 
 const MCP_ROLES = new Set(['artist']);
 
+// Art pipeline (design v2): once a project enables the pipeline, the
+// media production tools exist only inside ART_TASK executions - an
+// ordinary task's artist stage no longer receives them. While the
+// pipeline is dormant (the default) the historical behaviour is kept:
+// every artist session receives the project's MCP servers.
+export function mcpServersAllowedFor(spec) {
+  if (!MCP_ROLES.has(spec?.role)) return false;
+  if (spec?.context?.artPipelineEnabled !== true) return true;
+  return spec?.taskKind === 'ART_TASK';
+}
+
 export async function createDefaultPiRunSession(spec) {
   const workspace = spec.workspace || process.cwd();
   const roleModels = spec.context?.roleModels ?? {};
@@ -745,7 +757,7 @@ export async function createDefaultPiRunSession(spec) {
     retry: { enabled: true, maxRetries: 2 },
   });
   const mcpExtensionPath = bundledPiMcpExtensionPath();
-  const mcpServers = MCP_ROLES.has(spec.role) ? readProjectMcpServers(paths.root) : [];
+  const mcpServers = mcpServersAllowedFor(spec) ? readProjectMcpServers(paths.root) : [];
   let managedBash = null;
   const loader = new DefaultResourceLoader({
     cwd: workspace,

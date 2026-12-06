@@ -10,11 +10,17 @@ export const TASK_KINDS = Object.freeze({
   HUMAN_GATE: 'HUMAN_GATE',
   FEATURE_TASK: 'FEATURE_TASK',
   INTEGRATION_TASK: 'INTEGRATION_TASK',
+  ART_TASK: 'ART_TASK',
 });
 
 export const DELIVERY_KINDS = Object.freeze([
   TASK_KINDS.MILESTONE_TASK, TASK_KINDS.FEATURE_TASK, TASK_KINDS.INTEGRATION_TASK,
+  TASK_KINDS.ART_TASK,
 ]);
+
+export function isArtTask(task) {
+  return task?.taskKind === TASK_KINDS.ART_TASK;
+}
 export function isDeliveryKind(kind) {
   return DELIVERY_KINDS.includes(kind);
 }

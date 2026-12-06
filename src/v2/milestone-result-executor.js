@@ -17,6 +17,13 @@ function failureCount(task) {
   return count;
 }
 
+// The stage a delivery task returns to when a route sends it back to
+// production: developer for code tasks, artist for ART_TASKs (an art
+// task has no developer stage anywhere in its flow).
+function homeStageFor(kind) {
+  return kind === TASK_KINDS.ART_TASK ? 'artist' : 'developer';
+}
+
 // Owner rule (2026-11-03): a project_debugger diagnosis is carried into a
 // developer work order automatically - execution continues with the
 // diagnosis as guidance instead of parking at a human gate. The carry is
@@ -147,6 +154,40 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
   const outcome = result?.outcome;
   let signal;
   switch (task.stage) {
+    case 'artist': {
+      // Only ART_TASKs route their artist stage through this executor;
+      // on ordinary tasks the artist stage keeps its role transition.
+      if (kind !== TASK_KINDS.ART_TASK) return null;
+      signal = outcome === 'PASS' ? 'PASS' : 'ESCALATE';
+      break;
+    }
+    case 'art_reviewer': {
+      if (kind !== TASK_KINDS.ART_TASK) return null;
+      if (outcome === 'CONTRACT_DEFECT') {
+        // An under-specified contract is a planning defect, not an
+        // artist failure (art pipeline design v2): park the task for a
+        // Tech Lead replan that repairs the contract, mirroring the
+        // debugger TASK_TOO_LARGE route below.
+        return {
+          state: 'WAITING_REPLAN', stage: 'artist',
+          planningRequest: {
+            id: 'art-contract-replan:' + task.id + ':' + task.version,
+            request: {
+              purpose: 'REPLAN_TASK', taskId: task.id,
+              diagnosis: result.result ?? { summary: result.summary ?? null },
+            },
+          },
+          transitionHistory: {
+            type: 'ART_CONTRACT_DEFECT', role: 'art_reviewer',
+            summary: result.summary ?? 'Art contract is under-specified; returned to the Tech Lead as a planning defect.',
+            at: new Date().toISOString(),
+          },
+        };
+      }
+      signal = outcome === 'PASS' ? 'PASS'
+        : outcome === 'NOT_PASS' && consecutiveRoleFailures(task, 'art_reviewer') < 3 ? 'RETRY' : 'ESCALATE';
+      break;
+    }
     case 'developer':
       signal = outcome === 'PASS' ? 'PASS'
         : outcome === 'NOT_PASS' && consecutiveRoleFailures(task, 'developer') < 3 ? 'RETRY' : 'ESCALATE';
@@ -210,9 +251,9 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
         return {
           ...(blockedTaskId ? { state: 'DONE', blockedRoute: {
             taskId: blockedTaskId,
-            patch: { stage: 'developer', state: 'WAITING_REPLAN', execution: null },
+            patch: { stage: homeStageFor(task.input?.blockedTaskKind), state: 'WAITING_REPLAN', execution: null },
             history,
-          } } : { state: 'WAITING_REPLAN', stage: 'developer' }),
+          } } : { state: 'WAITING_REPLAN', stage: homeStageFor(kind) }),
           transitionHistory: blockedTaskId ? null : history,
         };
       }
@@ -241,9 +282,9 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
         return {
           ...(blockedTaskId ? { state: 'DONE', blockedRoute: {
             taskId: blockedTaskId,
-            patch: { stage: 'developer', state: 'WAITING_REPLAN', execution: null },
+            patch: { stage: homeStageFor(task.input?.blockedTaskKind), state: 'WAITING_REPLAN', execution: null },
             history,
-          } } : { state: 'WAITING_REPLAN', stage: 'developer' }),
+          } } : { state: 'WAITING_REPLAN', stage: homeStageFor(kind) }),
           planningRequest: {
             id: 'debugger-replan:' + task.id + ':' + task.version,
             request: { purpose: 'REPLAN_TASK', taskId: targetTaskId, diagnosis: result.result ?? result },
@@ -263,7 +304,8 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
       else signal = 'ROUTE_PM';
       const transition = executorTransitionFromResult(diagnostic
         ? { ...task, taskKind: TASK_KINDS.MILESTONE_TASK } : task, signal);
-      const route = { REPAIRED: 'developer', ROUTE_ARTIST: 'artist', ROUTE_PM: 'pm' }[signal];
+      const targetKind = task.input?.blockedTaskId ? task.input?.blockedTaskKind : kind;
+      const route = { REPAIRED: homeStageFor(targetKind), ROUTE_ARTIST: 'artist', ROUTE_PM: 'pm' }[signal];
       const blockedTaskId = task.input?.blockedTaskId ?? null;
       const blockedPlanning = blockedTaskId != null
         && task.input?.blockedTaskKind === TASK_KINDS.PLANNING;
@@ -324,6 +366,23 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
       return null;
   }
   const patch = executorTransitionFromResult(task, signal)?.patch ?? null;
+  if (kind === TASK_KINDS.ART_TASK && task.stage === 'artist' && signal === 'ESCALATE') {
+    // Keep the history contract of the artist role transition this
+    // executor replaces for ART_TASKs: capability gaps are named, not
+    // buried in a generic escalation.
+    return { ...(patch ?? {}), transitionHistory: {
+      type: outcome === 'NEEDS_CAPABILITY' ? 'CAPABILITY_REQUIRED' : 'ARTIST_REPAIR_FAILED',
+      role: 'artist',
+      summary: result.summary ?? 'Artist could not complete the required production.',
+      ...(outcome === 'NEEDS_CAPABILITY'
+        ? {
+            missingCapabilities: result.result?.missingCapabilities ?? [],
+            recommendations: result.result?.recommendations ?? [],
+          }
+        : {}),
+      at: new Date().toISOString(),
+    } };
+  }
   if (signal === 'FIX_PLAN') return { ...patch, transitionHistory: {
     type: 'TEST_PLAN_VALIDATION_FAILED', role: 'test_engineer',
     errors: testPlanValidationIssues(task, result), at: new Date().toISOString(),

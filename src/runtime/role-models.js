@@ -9,11 +9,24 @@ export const ARIAD_MODEL_ROLES = Object.freeze([
   'pm',
 ]);
 
+// Roles with an optional model binding: accepted wherever role models
+// are normalized, but required only while the feature that uses them is
+// enabled (see requiredModelRoles). Kept out of ARIAD_MODEL_ROLES so
+// install-level role defaults stay complete without them.
+export const OPTIONAL_MODEL_ROLES = Object.freeze(['art_reviewer']);
+
+// The art reviewer is pinned to a cloud model (art pipeline design v2):
+// it must be able to run while the local model service is stopped for a
+// GPU window, so a local (llamacpp) binding is refused at every write
+// path that normalizes role models - config set-roles, project
+// set-role-models, project create/adopt.
+export const CLOUD_ONLY_MODEL_ROLES = Object.freeze(['art_reviewer']);
+
 export function normalizeRoleModels(value = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('roleModels must be an object');
   }
-  const allowed = new Set(ARIAD_MODEL_ROLES);
+  const allowed = new Set([...ARIAD_MODEL_ROLES, ...OPTIONAL_MODEL_ROLES]);
   const result = {};
   for (const [role, raw] of Object.entries(value)) {
     // 0.7.9/0.8.0 persisted this now-removed role. Ignore it during migration;
@@ -23,6 +36,9 @@ export function normalizeRoleModels(value = {}) {
     const model = String(raw ?? '').trim();
     if (!model || !model.includes('/')) {
       throw new Error(`role model for ${role} must be an explicit provider/model ref`);
+    }
+    if (CLOUD_ONLY_MODEL_ROLES.includes(role) && model.startsWith('llamacpp/')) {
+      throw new Error(`role model for ${role} must not be a local (llamacpp) model: ${role} is pinned to a cloud model because it runs while the local model service is stopped`);
     }
     result[role] = model;
   }
@@ -41,7 +57,9 @@ export function requireCompleteRoleModels(roleModels = {}, { roles = ARIAD_MODEL
 }
 
 /** Roles a project actually requires models for. A project that opted
- * out of the artist feature at startup does not owe an artist model. */
-export function requiredModelRoles({ artistEnabled = true } = {}) {
-  return ARIAD_MODEL_ROLES.filter(role => artistEnabled || role !== 'artist');
+ * out of the artist feature at startup does not owe an artist model,
+ * and art_reviewer is owed only while the art pipeline is enabled. */
+export function requiredModelRoles({ artistEnabled = true, artPipelineEnabled = false } = {}) {
+  const roles = ARIAD_MODEL_ROLES.filter(role => artistEnabled || role !== 'artist');
+  return artPipelineEnabled ? [...roles, 'art_reviewer'] : roles;
 }

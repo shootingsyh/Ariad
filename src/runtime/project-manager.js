@@ -170,7 +170,10 @@ export class AriadProjectManager {
     }
 
     const current = this.status(base.id);
-    const adoptRoles = requiredModelRoles({ artistEnabled: artistEnabled(current) });
+    const adoptRoles = requiredModelRoles({
+      artistEnabled: artistEnabled(current),
+      artPipelineEnabled: current.artPipeline?.enabled === true,
+    });
     const effectiveRoleModels = roleModels == null
       ? requireCompleteRoleModels(current.roleModels ?? {}, { roles: adoptRoles })
       : requireCompleteRoleModels(roleModels, { roles: adoptRoles });
@@ -247,6 +250,7 @@ export class AriadProjectManager {
       frontdeskBinding,
       roleModels: normalizeRoleModels(manifest.roleModels ?? {}),
       uxReview: manifest.uxReview?.enabled === true ? { enabled: true } : { enabled: false },
+      artPipeline: manifest.artPipeline?.enabled === true ? { enabled: true } : { enabled: false },
       debug: { holdAfterPlanReview: manifest.debug?.holdAfterPlanReview === true },
       features: { artist: { enabled: manifest.features?.artist?.enabled !== false } },
       executionState: manifest.executionState ?? 'IDLE',
@@ -283,6 +287,13 @@ export class AriadProjectManager {
         ...normalizeRoleModels(roleModels),
       },
     });
+  }
+
+  setArtPipeline(name, { enabled }) {
+    if (typeof enabled !== 'boolean') throw new Error('artPipeline.enabled must be boolean');
+    const project = this.status(name);
+    if (project.desiredState !== 'STOPPED') throw new Error('ART_PIPELINE_CONFIGURATION_REQUIRES_STOPPED_PROJECT');
+    return this.writeManifest(name, { artPipeline: { enabled } });
   }
 
   setUxReview(name, { enabled }) {

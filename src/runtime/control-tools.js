@@ -40,6 +40,11 @@ export class AriadControlTools {
     return { project: name, ...result };
   }
 
+  setArtPipeline(name, artPipeline) {
+    if (!name) throw new Error('project name is required');
+    return this.manager.setArtPipeline(name, artPipeline);
+  }
+
   setUxReview(name, uxReview) {
     if (!name) throw new Error('project name is required');
     return this.manager.setUxReview(name, uxReview);
@@ -143,6 +148,7 @@ export class AriadControlTools {
       case 'interfaces': return this.interfaces(input.name, { interfaceId: input.interfaceId ?? null });
       case 'set_role_models': return this.setRoleModels(input.name, input.roleModels);
       case 'set_ux_review': return this.setUxReview(input.name, input.uxReview);
+      case 'set_art_pipeline': return this.setArtPipeline(input.name, input.artPipeline);
       case 'set_debug_hold': return this.setDebugHold(input.name, input.debugHold);
       case 'create': return this.create(input);
       case 'takeover': return this.takeover(input);

@@ -8,7 +8,11 @@ import { createHash } from 'node:crypto';
 // - EXECUTION records live in exec_tasks and persist across spec versions.
 // - The scheduler-facing task view is prod specs joined with exec records.
 
-export const DELIVERY_KINDS = ['FEATURE_TASK', 'INTEGRATION_TASK', 'MILESTONE_TASK'];
+// The delivery-kind list lives in control-task-policy.js; this module
+// used to carry a duplicate copy, which drifted (ART_TASK shipped in
+// one list and not the other). Re-export the single source.
+import { DELIVERY_KINDS } from './control-task-policy.js';
+export { DELIVERY_KINDS };
 const GATE_STATES_FROZEN = ['DONE', 'NEEDS_HUMAN', 'SYSTEM_BLOCKED'];
 const GATE_STATES_IN_FLIGHT = ['WORKING', 'RESULT_READY'];
 // Terminal states carry no unfinished work, so a draft may drop their
