@@ -179,6 +179,11 @@ export function buildAriadPiModelsConfig(roleModels = {}, {
           id,
           name: id,
           reasoning: true,
+          // llama.cpp chat templates validate reasoning_effort strictly:
+          // the Qwen4 template accepts only low/high/xhigh and rejects
+          // Pi's default 'medium' with a 400. Map every Pi thinking level
+          // onto the supported set (medium rounds up to high).
+          thinkingLevelMap: { minimal: 'low', low: 'low', medium: 'high', high: 'high', xhigh: 'xhigh' },
           input: ['text', 'image'],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: 131072,

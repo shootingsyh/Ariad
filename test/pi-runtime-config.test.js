@@ -220,6 +220,11 @@ test('Ariad generates local llama.cpp provider configuration from role models', 
   assert.deepEqual(config.providers.llamacpp.models[0].input, ['text', 'image'], 'generated llamacpp entries must declare image input: the local server runs with an mmproj vision projector, and Pi strips images for text-only models');
   assert.equal(config.providers.llamacpp.api, 'openai-completions');
   assert.deepEqual(
+    config.providers.llamacpp.models[0].thinkingLevelMap,
+    { minimal: 'low', low: 'low', medium: 'high', high: 'high', xhigh: 'xhigh' },
+    'llamacpp entries must map Pi thinking levels onto the chat-template-supported reasoning_effort set (Qwen4 templates reject medium)',
+  );
+  assert.deepEqual(
     config.providers.llamacpp.models.map(model => model.id),
     ['qwen3.8-27b'],
   );
