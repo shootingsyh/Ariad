@@ -75,7 +75,7 @@ function fail(code, message, details = undefined) {
 // 2026-11-22): a patch names only the fields it changes, validated
 // against this schema; every other field of the existing spec is
 // preserved by construction.
-export const TASK_PATCH_FIELDS = ['taskKind', 'title', 'parentId', 'dependsOn', 'interfaceIds', 'featureId', 'intent', 'acceptanceCriteria', 'acceptanceCriterionIds', 'testStrategy', 'issueRefs', 'art', 'ux', 'executionMode', 'logicalRefs', 'milestoneId', 'unifiedTaskSchemaVersion', 'retirement'];
+export const TASK_PATCH_FIELDS = ['taskKind', 'title', 'parentId', 'dependsOn', 'interfaceIds', 'featureId', 'intent', 'acceptanceCriteria', 'acceptanceCriterionIds', 'testStrategy', 'issueRefs', 'art', 'ux', 'mediaType', 'contract', 'executionMode', 'logicalRefs', 'milestoneId', 'unifiedTaskSchemaVersion', 'retirement'];
 export const CONTRACT_PATCH_FIELDS = ['nodeType', 'parentId', 'behavior', 'exportedInterfaces', 'integrationScenarios'];
 
 export class VersionedStore {
@@ -413,6 +413,64 @@ export class VersionedStore {
     }
   }
 
+  #validateArtContract(task, byId, errors) {
+    const id = task.id ?? '?';
+    if (task.taskKind !== 'ART_TASK') {
+      if (task.art?.required === true) {
+        errors.push(`task ${id}: art.required production belongs in an ART_TASK on an art-pipeline project - extract the production into an ART_TASK with a complete contract and let this task consume it via dependsOn`);
+      }
+      return;
+    }
+    const mediaType = task.mediaType ?? task.contract?.mediaType ?? null;
+    if (!['image', 'video', 'audio'].includes(mediaType)) {
+      errors.push(`task ${id}: ART_TASK mediaType must be image, video, or audio`);
+    }
+    const contract = task.contract;
+    if (!contract || typeof contract !== 'object' || Array.isArray(contract)) {
+      errors.push(`task ${id}: ART_TASK requires a contract object with outputs, inputs, and consumers`);
+      return;
+    }
+    const outputs = contract.outputs;
+    if (!Array.isArray(outputs) || outputs.length === 0) {
+      errors.push(`task ${id}: contract.outputs must name at least one output`);
+    } else {
+      outputs.forEach((output, i) => {
+        const at = `task ${id}: contract.outputs[${i}]`;
+        if (!output || typeof output !== 'object') { errors.push(`${at} must be an object`); return; }
+        if (typeof output.path !== 'string' || !output.path.trim()) errors.push(`${at}.path is required`);
+        if (typeof output.format !== 'string' || !output.format.trim()) errors.push(`${at}.format is required`);
+        const dims = output.dimensions;
+        const hasDims = dims && Number.isFinite(dims.width) && dims.width > 0 && Number.isFinite(dims.height) && dims.height > 0;
+        const hasDuration = (Number.isFinite(output.duration) && output.duration > 0)
+          || (typeof output.duration === 'string' && output.duration.trim().length > 0);
+        if (mediaType === 'image' && !hasDims) errors.push(`${at} requires dimensions {width, height} for image output`);
+        if (mediaType === 'video' && !hasDims && !hasDuration) errors.push(`${at} requires dimensions {width, height} or a duration for video output`);
+        if (mediaType === 'audio' && !hasDuration) errors.push(`${at} requires a duration for audio output`);
+        if (!Array.isArray(output.acceptancePoints) || output.acceptancePoints.length === 0
+          || output.acceptancePoints.some(point => typeof point !== 'string' || !point.trim())) {
+          errors.push(`${at}.acceptancePoints must name at least one point the art reviewer can check against the file itself`);
+        }
+      });
+    }
+    const consumers = contract.consumers;
+    if (!Array.isArray(consumers) || consumers.length === 0
+      || consumers.some(consumer => typeof consumer !== 'string' || !consumer.trim())) {
+      errors.push(`task ${id}: contract.consumers must name at least one consuming task (re-verification after a fix is routed through it)`);
+    } else {
+      for (const consumerId of consumers) {
+        const consumer = byId.get(consumerId);
+        if (!consumer) {
+          errors.push(`task ${id}: contract.consumers names ${consumerId}, which is not a task in this version`);
+        } else if (!(consumer.dependsOn ?? []).includes(id)) {
+          errors.push(`task ${id}: consumer ${consumerId} does not depend on this ART_TASK - wire its dependsOn so production lands before integration`);
+        }
+      }
+    }
+    if (!Array.isArray(task.interfaceIds) || task.interfaceIds.length === 0) {
+      errors.push(`task ${id}: ART_TASK contract outputs must be carried in interfaceIds (one interface per output, exported by the owning feature contract)`);
+    }
+  }
+
   #validateContract(contract, errors) {
     if (!contract || typeof contract !== 'object') { errors.push('contract must be an object'); return; }
     const id = contract.id ?? contract.nodeId;
@@ -441,7 +499,7 @@ export class VersionedStore {
     }
   }
 
-  validateVersion(version, { requireUxDecision = false } = {}) {
+  validateVersion(version, { requireUxDecision = false, requireArtContracts = false } = {}) {
     const errors = [];
     const tasks = this.listSpecTasks(version);
     const contracts = this.listSpecContracts(version);
@@ -475,6 +533,15 @@ export class VersionedStore {
           errors.push(`task ${t.id}: ux.required is not declared - this project has UX review enabled, so every task that can still execute must declare ux: {required: true} when its acceptance is judged on rendered/visual evidence, or ux: {required: false} when it is not`);
         }
       }
+    }
+    // Art contract gate (art pipeline design v2): on a project that has
+    // enabled the art pipeline, production lives only in ART_TASKs and
+    // every ART_TASK carries a complete contract the art reviewer can
+    // check against the produced files. Dormant projects are not gated:
+    // their art fields keep the legacy meaning until they opt in.
+    if (requireArtContracts) {
+      const byId = new Map(tasks.map(t => [t.id, t]));
+      for (const t of tasks) this.#validateArtContract(t, byId, errors);
     }
     for (const t of tasks) {
       if (t.parentId != null && !taskIds.has(t.parentId)) errors.push(`task ${t.id}: parentId ${t.parentId} not in version ${version}`);
@@ -944,10 +1011,11 @@ export class VersionedStore {
     for (const spec of specs) {
       // Media-production tasks (art.required) enter delivery at the artist
       // stage: the artist produces the named deliverables first, then the
-      // executor hands off to developer for integration. The entry stage
+      // executor hands off to developer for integration. ART_TASKs enter
+      // there too - production is their whole flow. The entry stage
       // only fills a stage that execution has not established yet - it
       // never rewinds a task that already has one.
-      const entryStage = spec.art?.required ? 'artist' : 'developer';
+      const entryStage = spec.taskKind === 'ART_TASK' || spec.art?.required ? 'artist' : 'developer';
       const ex = execById.get(spec.id);
       if (ex && !ex.embedded) {
         // Exec data is the execution face of the spec task (state, stage,

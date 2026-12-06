@@ -589,7 +589,7 @@ export function createDefaultV2Roles({
           let versionedStore = null;
           try {
             versionedStore = new VersionedStore(store.filePath ?? join(versionedProject.workspace, '.ariad', 'state.db'));
-            vlanded = promoteVersionedDraft({ versionedStore, approvedBy: 'pm', workspace: versionedProject.workspace, expectedDiffHash: approvedDiffHash, uxReviewEnabled });
+            vlanded = promoteVersionedDraft({ versionedStore, approvedBy: 'pm', workspace: versionedProject.workspace, expectedDiffHash: approvedDiffHash, uxReviewEnabled, artPipelineEnabled });
           } catch (error) {
             if (error?.code === 'UNIFIED_TASK_DELIVERY_IN_FLIGHT') throw error;
             // Nothing-to-promote is a terminal outcome, not a block
@@ -1567,7 +1567,7 @@ export function createDefaultV2Roles({
           return prepareLlm(task, prompt, { sessionKey: 'adhoc:' + task.projectId + ':' + task.id });
         }
         const prompt = [
-          plannerPrompt({ store, project, task, artifactRoot }),
+          plannerPrompt({ store, project, task, artifactRoot, artPipelineEnabled }),
           ...(task.input?.previousGateFailure ? [
             '',
             'PREVIOUS GATE FAILURE',
@@ -1584,7 +1584,7 @@ export function createDefaultV2Roles({
     },
 
     tech_lead_critic: {
-      prepare: ({ project, task }) => prepareLlm(task, criticPrompt({ store, project, task, artifactRoot })),
+      prepare: ({ project, task }) => prepareLlm(task, criticPrompt({ store, project, task, artifactRoot, artPipelineEnabled })),
       transition: ({ task, result }) => planResultTransition(task, result),
     },
 
@@ -1636,7 +1636,7 @@ export function createDefaultV2Roles({
                   result: { valid: false, plan: null, error: 'DRAFT_EMPTY: the open DB draft contains no tasks - author the tree into it with ariad_tree_patch applyOps before validation', errorCode: 'DRAFT_EMPTY' },
                 };
               }
-              const draftErrors = draftStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled });
+              const draftErrors = draftStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled });
               if (draftErrors.length) {
                 return {
                   outcome: 'NOT_PASS',

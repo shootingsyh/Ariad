@@ -174,7 +174,7 @@ export function planPayloadFromStore(store, project, validation) {
 // sank on exactly that difference.
 export const SWEEP_ACCOUNTING_MANDATE = 'SWEEP ACCOUNTING IS DERIVED, NOT AUTHORED: do not include a sweepAccounting in your result. The system computes the accounting from your draft\'s diff against the base version - every pre-existing task you patch is recorded revised with the fields you changed, every task you remove is recorded retired, and every task you leave untouched is recorded non-conflicting. Before submitting, run the ariad_tree_patch diff action and read it as the reviewers will: if this batch was opened to change something, that change must be visible in the diff, and no field of an existing task may drop out of it unless the batch purpose calls for exactly that.';
 
-export function plannerPrompt({ store, project, task, artifactRoot }) {
+export function plannerPrompt({ store, project, task, artifactRoot, artPipelineEnabled = false }) {
   const purpose = task.input?.purpose;
   // Inherited human decisions (parity with the PM review payload): a
   // decision recorded on any of this project's tasks binds planning,
@@ -200,6 +200,7 @@ export function plannerPrompt({ store, project, task, artifactRoot }) {
       deliveryPlanSummary: project.deliveryPlanSummary ?? null,
       projectVersion: project.projectVersion ?? 0,
       activeVersion: project.activeVersion ?? 1,
+      ...(artPipelineEnabled ? { artPipelineEnabled: true } : {}),
     },
     planningRequests: task.input?.requests ?? [],
     humanDecisions: inheritedHumanDecisions,
@@ -238,6 +239,13 @@ export function plannerPrompt({ store, project, task, artifactRoot }) {
     const revisionRequests = (task.input?.requests ?? []).filter(item => item?.request?.purpose === 'PM_PLAN_REVISION');
     return [
       buildTechLeadPrompt({ projectContext: context, schema: null }),
+      artPipelineEnabled ? [
+        'ART PIPELINE (ENABLED FOR THIS PROJECT)',
+        'Artifact production is separated from integration on this project: every artifact need in a feature is extracted into its own ART_TASK with a complete contract, decided now, at planning time - never negotiated at execution time, and never carried as an art field on an ordinary task (the plan validator rejects art.required on any non-ART_TASK, and rejects an incomplete contract).',
+        'An ART_TASK spec is {id, taskKind: "ART_TASK", parentId, featureId, title, intent, acceptanceCriteria, mediaType: "image"|"video"|"audio", contract: {outputs: [{path, format, dimensions: {width, height} (image/video) or duration (video/audio), styleReferences, acceptancePoints: [points the reviewer can check against the file itself]}], inputs: [reference assets], consumers: [ids of the tasks that integrate the artifacts]}, interfaceIds: [...]}. It carries no testStrategy: its flow is artist -> art_reviewer and skips the test stages entirely.',
+        'Contract completeness is mechanical and the validator enforces it: every output names a target path, a format, dimensions or duration as its media requires, style references where style matters, and at least one acceptance point; consumers names every task that will integrate the artifacts - re-verification after a fix is routed through that list, so an unnamed consumer is an unrecoverable one.',
+        'The contract outputs are carried as interfaces: the owning feature contract exports one interface per contract output, and the ART_TASK lists those ids in its interfaceIds, so interface sealing and promotion protection cover contract changes like any interface change. Every consumer task wires dependsOn to the ART_TASK that produces its artifacts; one ART_TASK may serve several consumers of the same feature.',
+      ].join('\n\n') : null,
       task.input?.threePass ? 'FEATURE PASS 3 OF 3 - INTERFACES AND TASKS: passes 1 and 2 already authored the functional and non-functional feature tree with documents, and a critic reviewed each pass. Do NOT re-author the feature tree in this pass, except to repair a concrete defect you can name. Your work now: (1) refine every leaf feature contract to final form - exportedInterfaces plus behavior clauses at tester-decidable granularity; (2) author the milestone task tree referencing the features (FEATURE_TASK and INTEGRATION_TASK carry featureId, MILESTONE_TASK never does), including the tasks that build or verify the non-functional features; (3) keep the feature documents, the FEATURES.md index and the Supports declarations consistent with any contract you touch.' : null,
       issueRequests.length ? [
         'ISSUE TRIAGE / ASSIGNMENT',
@@ -246,6 +254,9 @@ export function plannerPrompt({ store, project, task, artifactRoot }) {
         'For a valid issue, route the repair through the issue queue with ariad_insert_fix_task (the fix task runs ahead of milestone work; it does not join the task tree). Only when the fix genuinely changes the planned tree itself, reflect it in the open draft with ariad_tree_patch.',
         'Your result must carry result.issueDispositions: one entry per triaged issue, naming assignedTaskIds for every issue you assign. The deterministic plan validator verifies each claimed ID against the draft and the project\'s live tasks (ISSUE_ASSIGNMENT_UNVERIFIED): a task you claim but did not actually create fails validation and returns the batch to you.',
         'The reporting task is NOT automatically blocked. Do not request a pause: PM alone decides stopping policy.',
+        ...(artPipelineEnabled ? [
+          'ARTIFACT-DEFECT TRIAGE (this project runs the art pipeline): when a triaged issue reports an integrated artifact as defective, the fix is production work, not integration work. Insert a fix ART_TASK through ariad_insert_fix_task (taskKind "ART_TASK", stage "artist", a complete contract whose consumers list matches the original production task\'s contract) AND one re-verification task per affected consumer named in that contract (an issue-queue task depending on the fix ART_TASK, whose acceptance is re-verifying the repaired artifact in situ). Claim the fix ART_TASK and every re-verification task in the issue\'s assignedTaskIds: a repaired artifact whose consumers are never re-verified has not fixed anything, and a DONE consumer never re-opens on its own.',
+        ] : []),
         JSON.stringify({ issueRequests }, null, 2),
       ].join('\n\n') : null,
       replanRequests.length ? [
@@ -322,7 +333,7 @@ export function plannerPrompt({ store, project, task, artifactRoot }) {
   return buildTechLeadPrompt({ projectContext: context, schema: null });
 }
 
-export function criticPrompt({ store, project, task, artifactRoot }) {
+export function criticPrompt({ store, project, task, artifactRoot, artPipelineEnabled = false }) {
   const validation = predecessorResults(store, task)[0]?.result ?? null;
   if (task.input?.purpose === 'PLANNER_CRITIC_FEATURES') {
     const phase = task.input?.phase === 'nonfunctional' ? 'nonfunctional' : 'functional';
@@ -411,6 +422,9 @@ export function criticPrompt({ store, project, task, artifactRoot }) {
     'FIDELITY TO THE APPROVED REQUIREMENTS: read .ariad/docs/REQUIREMENTS.md - above all its delta - and compare it against the plan diff in the payload (planDiff / plan.diff): every addition or change this batch makes is there with field-level from/to. The full draft text is in the file named by plan.planFile - read it when a requirement is carried by an unchanged task or you need the full context of a changed task beyond the diff. Return ISSUES when a delta addition or change is carried only by verification or regression tasks with no production task and no concrete existing evidence; when an enumerated requirement is diluted into generic acceptance language or covered only in part (a list covered only in part is not covered); or when a visual or media gap has no concrete art task with named deliverables, or visual tasks lack ux.required. The gap-analysis disposition in the Tech Lead result is part of what you review: a missing disposition, or one that rests on asset names and counts alone for enumerated qualities, is an ISSUE. Granularity is part of fidelity: a disposition or acceptance that accounts at section-headline level while the document enumerates individual clauses inside a paragraph (action sets, expression or scar variants, effects lists) is an ISSUE.',
     'VERBATIM FIDELITY: when this batch continues a PM-rejected draft, the PM revision review in batchRequests quotes required wording and lists character-for-character. Those quoted strings are protected: a draft that paraphrases, merges, or drops them fails fidelity even if its structure is clean, and a finding that asks for them to be reworded is out of scope. A critic CLEAN on a draft missing a quoted clause is a missed defect.',
     'SUPPORTS DECLARATIONS: every feature in the draft must declare what it supports, in its feature document - a root functional feature names the requirements section or direction it supports, a child feature names its parent feature, and a non-functional feature names the functional feature it serves. A feature whose document declares no support target, or a non-functional feature serving no named functional feature, is an ISSUE.',
+    ...(artPipelineEnabled ? [
+      'ART CONTRACTS (this project runs the art pipeline): judge every ART_TASK in the diff for contract completeness - mediaType set; every contract output carrying a target path, a format, dimensions (image/video) or duration (video/audio), style references where style matters, and acceptance points the art reviewer can check against the file itself; contract.consumers naming every integrating task; the outputs carried in interfaceIds and exported by the owning feature contract; and every consumer wired with dependsOn to its ART_TASK. An ART_TASK with a vague or incomplete contract is a blocking ISSUE: separation amplifies rework when contracts are vague, and the contract is the only thing the art reviewer judges against. Artifact production riding on an ordinary task (art.required outside an ART_TASK) is a blocking ISSUE. For a batch triaging an artifact-defect issue, a fix ART_TASK without a re-verification task for each affected consumer is a blocking ISSUE.',
+    ] : []),
     'TASK TARGETS: a delivery task changes project files only. Return ISSUES for any task in this batch whose deliverable requires a delivery role to modify Ariad-held data - the spec tree, a stored test plan, task records, anything persisted in the project state database. Corrections to such data belong to the Tech Lead, made through ariad_tree_patch in this same batch and carried in the spec of the task that will produce the plan, never delegated to a delivery task.',
     'Submit the critic result through the provider\'s structured role-result mechanism when available. Use outcome CLEAN|MINOR_ONLY|ISSUES and include result.issues plus result.summary. Terminal prose or JSON is NOT a result; if you do not submit through the structured mechanism, the attempt fails.',
     'On round 3, use MINOR_ONLY when only non-blocking polish remains.',

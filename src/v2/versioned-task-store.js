@@ -192,11 +192,12 @@ export class VersionedTaskStore {
       ...structuredClone(task), projectId,
       taskKind: task.taskKind ?? 'FEATURE_TASK', issueRefs: refs,
       parentId: null, milestoneId: null, queue: 'issue',
-      stage: task.stage ?? 'developer', state: task.state ?? 'READY', execution: task.execution ?? null,
+      stage: task.stage ?? (task.taskKind === 'ART_TASK' ? 'artist' : 'developer'), state: task.state ?? 'READY', execution: task.execution ?? null,
       input: { ...(task.input ?? {}), issueRefs: refs, queue: 'issue' },
       history: [...(task.history ?? []), { type: 'TL_INSERT_FIX_TASK', issueId, at: new Date().toISOString() }],
     };
-    if (fix.state !== 'READY' || fix.stage !== 'developer' || fix.execution) throw new Error('fix task must start READY/developer');
+    const entryStage = fix.taskKind === 'ART_TASK' ? 'artist' : 'developer';
+    if (fix.state !== 'READY' || fix.stage !== entryStage || fix.execution) throw new Error(`fix task must start READY/${entryStage}`);
     const created = this.createTask(fix);
     const assignedTaskIds = [...new Set([...(issue.assignedTaskIds ?? []), fix.id])];
     this.runtime.updateIssue(issueId, {

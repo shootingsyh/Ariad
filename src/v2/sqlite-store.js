@@ -347,10 +347,12 @@ export class SQLiteV2Store {
       }
       const refs = [...new Set([...(task.issueRefs ?? []), issueId])];
       const fix = normalizeTask({ ...task, projectId, taskKind: task.taskKind ?? TASK_KINDS.FEATURE_TASK, issueRefs: refs,
+        stage: task.stage ?? (task.taskKind === TASK_KINDS.ART_TASK ? 'artist' : 'developer'),
         parentId: null, milestoneId: null, queue: 'issue',
         input: { ...(task.input ?? {}), issueRefs: refs, queue: 'issue' },
         history: [...(task.history ?? []), { type: 'TL_INSERT_FIX_TASK', issueId, at: new Date().toISOString() }] });
-      if (fix.state !== 'READY' || fix.stage !== 'developer' || fix.execution) throw new Error('fix task must start READY/developer');
+      const entryStage = fix.taskKind === TASK_KINDS.ART_TASK ? 'artist' : 'developer';
+      if (fix.state !== 'READY' || fix.stage !== entryStage || fix.execution) throw new Error(`fix task must start READY/${entryStage}`);
       const created = this.#insertTask(fix);
       const assignedTaskIds = [...new Set([...(issue.assignedTaskIds ?? []), fix.id])];
       this.updateIssue(issueId, { state: 'ASSIGNED', assignedTaskIds,
