@@ -48,5 +48,5 @@ test('artist policy still allows NEEDS_CAPABILITY when ComfyUI MCP is genuinely 
     },
   });
   assert.match(prepared.context.v2Prompt, /when ComfyUI MCP is genuinely unavailable/);
-  assert.match(prepared.context.v2Prompt, /If a required capability is unavailable, return NEEDS_CAPABILITY/);
+  assert.match(prepared.context.v2Prompt, /Only after that configuration attempt, if a required capability is still unavailable, return NEEDS_CAPABILITY/);
 });

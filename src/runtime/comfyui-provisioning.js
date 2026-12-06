@@ -16,8 +16,16 @@ import { ariadInstallConfigPath } from './config-service.js';
  * install config's registered spec, a PATH lookup, then the
  * conventional comfy-official-mcp-env layout. A successful provision
  * from any non-config source records the spec into the install config,
- * so later projects detect deterministically. Nothing here installs
- * ComfyUI or the MCP environment itself: absence is a loud error.
+ * so later projects detect deterministically.
+ * Update (owner directive, 2026-12-06): provisioning now also VERIFIES
+ * the server - the smoke handshake must expose the environment-
+ * configuration tools (COMFYUI_CONFIG_TOOLS) the artist uses to
+ * research, download and install its own pipelines - and when no
+ * environment is found, or the found one fails verification,
+ * provisioning INSTALLS (or repairs) the conventional
+ * comfy-official-mcp-env itself with uv (comfy-mcp + comfy-cli)
+ * instead of only reporting the absence. The ComfyUI application and
+ * its models stay the artist's own concern, managed through that MCP.
  */
 
 export const COMFYUI_SERVER_NAME = 'comfyui';
@@ -184,41 +192,168 @@ export function smokeComfyMcpServer(spec, { timeoutMs = 30000 } = {}) {
   });
 }
 
+export const COMFYUI_CONFIG_TOOLS = ['search_models', 'download_model', 'install_node', 'update_comfyui'];
+
+export async function verifyComfyMcpServer(spec, { timeoutMs = 30000 } = {}) {
+  const smokeResult = await smokeComfyMcpServer(spec, { timeoutMs });
+  const missing = COMFYUI_CONFIG_TOOLS.filter(name => !smokeResult.toolNames.includes(name));
+  if (missing.length) {
+    throw new Error(`COMFYUI_MCP_VERIFY_FAILED: server (${spec.command}) does not expose the environment-configuration tools: ${missing.join(', ')}`);
+  }
+  return { ...smokeResult, configTools: [...COMFYUI_CONFIG_TOOLS] };
+}
+
+function runProcess(command, args, { timeoutMs = 600000 } = {}) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    let child;
+    try {
+      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      rejectPromise(new Error(`COMFYUI_MCP_INSTALL_FAILED: spawn ${command}: ${error.message}`));
+      return;
+    }
+    let out = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      rejectPromise(new Error(`COMFYUI_MCP_INSTALL_FAILED: ${command} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    child.on('error', error => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      rejectPromise(new Error(`COMFYUI_MCP_INSTALL_FAILED: ${command}: ${error.message}`));
+    });
+    child.stdout.on('data', chunk => { out = (out + chunk.toString()).slice(-2000); });
+    child.stderr.on('data', chunk => { out = (out + chunk.toString()).slice(-2000); });
+    child.on('close', code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) resolvePromise({ output: out });
+      else rejectPromise(new Error(`COMFYUI_MCP_INSTALL_FAILED: ${command} exited ${code}: ${out.slice(-500)}`));
+    });
+  });
+}
+
+function resolveComfyInstallUser(usersRoot) {
+  if (!existsSync(usersRoot)) return null;
+  let users = [];
+  try { users = readdirSync(usersRoot, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort(); } catch { return null; }
+  const qualifies = user => existsSync(join(usersRoot, user, '.local', 'bin', 'uv.exe'))
+    || existsSync(join(usersRoot, user, 'AppData', 'Roaming', 'uv'));
+  const withEnv = users.filter(user => qualifies(user) && existsSync(join(usersRoot, user, 'comfy-official-mcp-env')));
+  if (withEnv.length) return withEnv[0];
+  const any = users.filter(qualifies);
+  return any.length ? any[0] : null;
+}
+
+export async function installComfyMcpEnv({
+  usersRoot = '/mnt/c/Users',
+  run = runProcess,
+  timeoutMs = 600000,
+} = {}) {
+  const user = resolveComfyInstallUser(usersRoot);
+  if (!user) {
+    throw new Error(`COMFYUI_MCP_INSTALL_UNAVAILABLE: no Windows user under ${usersRoot} has uv installed (.local\\bin\\uv.exe or AppData\\Roaming\\uv); install uv for the user first, then re-run provision`);
+  }
+  const userHomeWsl = join(usersRoot, user);
+  const userHomeWin = `C:\\Users\\${user}`;
+  const envDirWsl = join(userHomeWsl, 'comfy-official-mcp-env');
+  const envDirWin = `${userHomeWin}\\comfy-official-mcp-env`;
+  const uvExe = join(userHomeWsl, '.local', 'bin', 'uv.exe');
+  const venvPythonWin = `${envDirWin}\\Scripts\\python.exe`;
+  if (!existsSync(join(envDirWsl, 'Scripts', 'python.exe'))) {
+    await run(uvExe, ['venv', '--python', '3.11', envDirWin], { timeoutMs });
+  }
+  await run(uvExe, ['pip', 'install', '--python', venvPythonWin, 'comfy-mcp', 'comfy-cli'], { timeoutMs });
+  const uvPythonRoot = join(userHomeWsl, 'AppData', 'Roaming', 'uv', 'python');
+  let basePythonDir = null;
+  try {
+    basePythonDir = readdirSync(uvPythonRoot, { withFileTypes: true })
+      .filter(e => e.isDirectory() && /^cpython-3\.11/.test(e.name))
+      .map(e => e.name).sort()[0] ?? null;
+  } catch { basePythonDir = null; }
+  if (!basePythonDir) {
+    throw new Error('COMFYUI_MCP_INSTALL_FAILED: uv CPython 3.11 base interpreter not found after venv creation');
+  }
+  const basePythonWin = `${userHomeWin}\\AppData\\Roaming\\uv\\python\\${basePythonDir}\\python.exe`;
+  mkdirSync(envDirWsl, { recursive: true });
+  writeFileSync(join(envDirWsl, 'comfy_mcp_runner.py'), [
+    'import os, site, sys',
+    `os.environ['COMFY_BIN'] = r'${envDirWin}\\comfy-shim.cmd'`,
+    `site.addsitedir(r'${envDirWin}\\Lib\\site-packages')`,
+    'from comfy_mcp.server import main',
+    "if __name__ == '__main__':",
+    '    main()',
+    '',
+  ].join('\n'));
+  writeFileSync(join(envDirWsl, 'comfy_shim.py'), [
+    'import site, sys',
+    `site.addsitedir(r'${envDirWin}\\Lib\\site-packages')`,
+    'from comfy_cli.__main__ import main',
+    "if __name__ == '__main__':",
+    '    sys.exit(main())',
+    '',
+  ].join('\n'));
+  writeFileSync(join(envDirWsl, 'comfy-shim.cmd'), `@echo off\n"${basePythonWin}" "${envDirWin}\\comfy_shim.py" %*\n`);
+  return { command: basePythonWin, args: [`${envDirWin}\\comfy_mcp_runner.py`], exposure: 'direct', source: 'installed' };
+}
+
 export async function provisionProjectComfyui({
   workspace,
   spec = null,
   smoke = true,
+  install = true,
+  installer = installComfyMcpEnv,
   installConfigPath = ariadInstallConfigPath(),
   detectOptions = {},
+  installOptions = {},
 } = {}) {
   if (!workspace) throw new Error('workspace is required');
-  const detected = spec ?? detectComfyMcpServer({ installConfigPath, ...detectOptions });
-  if (!detected) {
-    throw new Error(
-      'COMFYUI_MCP_NOT_DETECTED: this project declares the comfyui capability but no ComfyUI MCP environment was found on this machine '
-      + '(looked at ARIAD_COMFY_MCP_COMMAND, the install config, PATH, and the conventional comfy-official-mcp-env layout). '
-      + 'Install or register one, then re-run: ariad project provision-comfyui <name>',
-    );
+  let candidate = spec ?? detectComfyMcpServer({ installConfigPath, ...detectOptions });
+  let installed = false;
+  let smokeResult = null;
+  if (candidate && smoke) {
+    try {
+      smokeResult = await verifyComfyMcpServer(candidate);
+    } catch (error) {
+      if (spec || !install) throw error;
+      candidate = null; // a detected environment that fails verification is repaired by installing
+    }
+  }
+  if (!candidate) {
+    if (!install) {
+      throw new Error(
+        'COMFYUI_MCP_NOT_DETECTED: this project declares the comfyui capability but no ComfyUI MCP environment was found on this machine '
+        + '(looked at ARIAD_COMFY_MCP_COMMAND, the install config, PATH, and the conventional comfy-official-mcp-env layout), '
+        + 'and installation is disabled for this call. Re-run with installation enabled: ariad project provision-comfyui <name>',
+      );
+    }
+    candidate = await installer({ ...installOptions });
+    installed = true;
+    if (smoke) smokeResult = await verifyComfyMcpServer(candidate);
   }
   const piDir = join(workspace, '.ariad', 'pi');
-  const written = writeProjectMcpConfig(piDir, detected);
-  let smokeResult = null;
-  if (smoke) smokeResult = await smokeComfyMcpServer(detected);
+  const written = writeProjectMcpConfig(piDir, candidate);
   let registeredInInstallConfig = false;
-  if (detected.source && detected.source !== 'install-config') {
-    try { registerComfyMcpInInstallConfig(detected, installConfigPath); registeredInInstallConfig = true; } catch { /* registration is a cache, never the deliverable */ }
+  if (candidate.source && candidate.source !== 'install-config') {
+    try { registerComfyMcpInInstallConfig(candidate, installConfigPath); registeredInInstallConfig = true; } catch { /* registration is a cache, never the deliverable */ }
   }
   return {
     provisioned: true,
     serverName: COMFYUI_SERVER_NAME,
-    source: detected.source ?? 'explicit',
-    command: detected.command,
-    args: detected.args,
+    source: candidate.source ?? 'explicit',
+    command: candidate.command,
+    args: candidate.args,
     mcpConfigPath: written.path,
     configChanged: written.changed,
     preservedAs: written.preservedAs,
     servers: written.servers,
     registeredInInstallConfig,
+    installed,
     smoke: smokeResult ? { serverName: smokeResult.serverName, toolCount: smokeResult.toolNames.length, toolNames: smokeResult.toolNames } : null,
   };
 }
