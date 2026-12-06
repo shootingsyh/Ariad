@@ -499,7 +499,7 @@ export class VersionedStore {
     }
   }
 
-  validateVersion(version, { requireUxDecision = false, requireArtContracts = false } = {}) {
+  validateVersion(version, { requireUxDecision = false, requireArtContracts = false, requireUxDesignReference = false } = {}) {
     const errors = [];
     const tasks = this.listSpecTasks(version);
     const contracts = this.listSpecContracts(version);
@@ -542,6 +542,31 @@ export class VersionedStore {
     if (requireArtContracts) {
       const byId = new Map(tasks.map(t => [t.id, t]));
       for (const t of tasks) this.#validateArtContract(t, byId, errors);
+    }
+    // UX design conformance gate (owner rule, 2026-12-06): once a
+    // project has an approved UX design outline (.ariad/docs/
+    // UX_DESIGN.md), every ART_TASK that can still execute must cite
+    // it - in contract.inputs or in an output's styleReferences - so
+    // the artist produces against the settled design and the art
+    // reviewer judges against it. Finished tasks are exempt, same as
+    // the UX-review declaration gate above.
+    if (requireUxDesignReference) {
+      const execStates = new Map();
+      for (const ex of this.listExecTasks()) {
+        if (!ex.embedded) execStates.set(ex.id, ex.data?.state ?? null);
+      }
+      for (const t of tasks) {
+        if (t.taskKind !== 'ART_TASK') continue;
+        const state = execStates.get(t.id);
+        if (state === 'DONE' || state === 'SKIPPED' || state === 'OBSOLETE') continue;
+        const refs = [
+          ...(t.contract?.inputs ?? []),
+          ...(t.contract?.outputs ?? []).flatMap(o => o?.styleReferences ?? []),
+        ].map(r => String(r));
+        if (!refs.some(r => r.includes('UX_DESIGN'))) {
+          errors.push(`task ${t.id}: ART_TASK contract does not reference the approved UX design outline (.ariad/docs/UX_DESIGN.md) - cite it in contract.inputs or an output's styleReferences; UI art must conform to the settled UX design`);
+        }
+      }
     }
     for (const t of tasks) {
       if (t.parentId != null && !taskIds.has(t.parentId)) errors.push(`task ${t.id}: parentId ${t.parentId} not in version ${version}`);

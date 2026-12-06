@@ -1,4 +1,4 @@
-import { docsRegimeAdopted, requirementsStatus } from './project-docs.js';
+import { docsRegimeAdopted, requirementsStatus, uxDesignStatus } from './project-docs.js';
 import { persistPlanningState } from './planning-persistence.js';
 
 // PM promotion for DB-first projects, de-materialized (2026-10-31):
@@ -36,7 +36,29 @@ export function promoteVersionedDraft({ versionedStore, workspace = null, approv
     err.code = 'NO_OPEN_DRAFT';
     throw err;
   }
-  const validationErrors = versionedStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled });
+  // UX design gate (owner rule, 2026-12-06): a project that involves
+  // UI (art pipeline or UX review enabled) settles its UX design
+  // outline with the owner before art work is planned on top of it. A
+  // draft carrying ART_TASKs may only be promoted once the outline
+  // (.ariad/docs/UX_DESIGN.md) exists and is human-approved; once it
+  // is approved, validateVersion additionally requires every live
+  // ART_TASK contract to cite it.
+  const uxGateApplies = Boolean(workspace) && docsRegimeAdopted(workspace) && (artPipelineEnabled || uxReviewEnabled);
+  const uxStatus = uxGateApplies ? uxDesignStatus(workspace) : { exists: false, approved: false };
+  const validationErrors = versionedStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled, requireUxDesignReference: uxStatus.approved });
+  if (uxGateApplies && !uxStatus.approved) {
+    const draftHasArt = versionedStore.listSpecTasks(draft.version).some(t => t.taskKind === 'ART_TASK');
+    if (draftHasArt && !uxStatus.exists) {
+      const err = new Error('UX_DESIGN_NOT_FINALIZED: this draft carries ART_TASKs but .ariad/docs/UX_DESIGN.md is missing - PM must author the UX design outline (screens, flows, visual style, art direction), discuss it with the owner, and a human must approve it (ariad project approve-ux-design) before art work can be promoted');
+      err.code = 'UX_DESIGN_NOT_FINALIZED';
+      throw err;
+    }
+    if (draftHasArt && uxStatus.exists) {
+      const err = new Error('UX_DESIGN_NOT_APPROVED: the UX design outline was edited after approval (or never approved) - a human must re-approve it (ariad project approve-ux-design) before art work can be promoted');
+      err.code = 'UX_DESIGN_NOT_APPROVED';
+      throw err;
+    }
+  }
   if (validationErrors.length) {
     const err = new Error(`TREE_VALIDATION_FAILED: ${validationErrors.join('; ')}`);
     err.code = 'TREE_VALIDATION_FAILED';

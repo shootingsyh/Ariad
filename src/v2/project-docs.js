@@ -129,3 +129,44 @@ export function recordRequirementsApproval(workspace, { approvedBy, version = nu
   writeFileSync(target, JSON.stringify(approvals, null, 2) + '\n');
   return approvals.requirements;
 }
+
+// UX design outline (owner rule, 2026-12-06): any project that involves
+// UI must settle its UX design with the owner before UI/art work is
+// planned on top of it. The outline lives beside the requirements
+// document (.ariad/docs/UX_DESIGN.md), is authored by PM, discussed
+// with the owner, and approved by a human (hash-pinned, same mechanics
+// as requirements). Downstream UI and ART_TASK contracts must conform
+// to it and cite it as a reference.
+export function uxDesignPath(workspace) {
+  return join(projectDocsRoot(workspace), 'UX_DESIGN.md');
+}
+
+export function uxDesignStatus(workspace) {
+  const path = uxDesignPath(workspace);
+  if (!existsSync(path)) return { exists: false, approved: false, approval: null, sha256: null };
+  const sha256 = sha256File(path);
+  const approval = readApprovals(workspace).uxDesign ?? null;
+  return {
+    exists: true,
+    sha256,
+    approved: Boolean(approval && approval.sha256 === sha256),
+    approval,
+  };
+}
+
+export function recordUxDesignApproval(workspace, { approvedBy, version = null } = {}) {
+  const path = uxDesignPath(workspace);
+  if (!existsSync(path)) docsFail('UX_DESIGN.md does not exist; nothing to approve');
+  const approvals = readApprovals(workspace);
+  approvals.uxDesign = {
+    path: '.ariad/docs/UX_DESIGN.md',
+    sha256: sha256File(path),
+    approvedBy: approvedBy ?? 'human',
+    approvedAt: new Date().toISOString(),
+    version,
+  };
+  const target = approvalsPath(workspace);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, JSON.stringify(approvals, null, 2) + '\n');
+  return approvals.uxDesign;
+}

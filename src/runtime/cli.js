@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { AriadProjectManager, defaultProjectsRoot } from './project-manager.js';
-import { recordRequirementsApproval } from '../v2/project-docs.js';
+import { recordRequirementsApproval, recordUxDesignApproval } from '../v2/project-docs.js';
 import { beginIteration } from '../v2/begin-iteration.js';
 import { restoreRequirementsCheckpoint } from '../v2/debug-requirements-checkpoint.js';
 import { readNotifications, ackNotifications } from '../v2/notifications.js';
@@ -23,7 +23,7 @@ function usage() {
   return [
     'Usage:',
     '  ariad setup',
-    '  ariad project {start|resume|pause|soft-stop|stop|status|models|issues|db-capture|db-restore|provision-comfyui} <name> [--projects-root <path>]\n  ariad project analyze <name> <instruction> [--projects-root <path>]\n  ariad project replan <name> <instruction> [--projects-root <path>]\n  ariad project decide <name> <decision> [--projects-root <path>]\n  ariad project approve-requirements <name> [--projects-root <path>]\n  ariad project issue-open <name> <json> [--projects-root <path>]\n  ariad project begin-iteration <name> [--db-file <file>] [--projects-root <path>]\n  ariad project debug-restore-requirements <name> [--sha <sha256>] [--discard-planning] [--fresh-store] [--projects-root <path>]',
+    '  ariad project {start|resume|pause|soft-stop|stop|status|models|issues|db-capture|db-restore|provision-comfyui} <name> [--projects-root <path>]\n  ariad project analyze <name> <instruction> [--projects-root <path>]\n  ariad project replan <name> <instruction> [--projects-root <path>]\n  ariad project decide <name> <decision> [--projects-root <path>]\n  ariad project approve-requirements <name> [--projects-root <path>]\n  ariad project approve-ux-design <name> [--projects-root <path>]\n  ariad project issue-open <name> <json> [--projects-root <path>]\n  ariad project begin-iteration <name> [--db-file <file>] [--projects-root <path>]\n  ariad project debug-restore-requirements <name> [--sha <sha256>] [--discard-planning] [--fresh-store] [--projects-root <path>]',
     '  ariad project set-role-models <name> <json> [--projects-root <path>]',
     '  ariad project interfaces <name> [--id <interface-id>] [--projects-root <path>]',
     '  ariad daemon {start|status|stop|restart} [--projects-root <path>]',
@@ -468,7 +468,7 @@ export function runAriadCli(argv = process.argv.slice(2)) {
     };
   }
 
-  if (scope !== 'project' || !name || !['status', 'slots', 'slots-install', 'approve-requirements', 'begin-iteration', 'debug-restore-requirements'].includes(action)) {
+  if (scope !== 'project' || !name || !['status', 'slots', 'slots-install', 'approve-requirements', 'approve-ux-design', 'begin-iteration', 'debug-restore-requirements'].includes(action)) {
     throw new Error(usage());
   }
 
@@ -490,6 +490,13 @@ export function runAriadCli(argv = process.argv.slice(2)) {
     const paths = manager.resolveProjectPaths(name);
     const approval = recordRequirementsApproval(paths.workspace, { approvedBy: 'human-cli' });
     return { action, project: name, requirements: approval };
+  }
+
+  if (action === 'approve-ux-design') {
+    if (!name) throw new Error('approve-ux-design requires a project name');
+    const paths = manager.resolveProjectPaths(name);
+    const approval = recordUxDesignApproval(paths.workspace, { approvedBy: 'human-cli' });
+    return { action, project: name, uxDesign: approval };
   }
 
   if (action === 'begin-iteration') {

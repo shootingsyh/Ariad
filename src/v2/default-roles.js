@@ -5,7 +5,7 @@ import { acceptanceCriteriaForTask, acceptanceCriterionIds } from './acceptance.
 import { artCapabilityRecommendations, artSpecForTask, requiredArtCapabilities } from './art-capabilities.js';
 import { validatePlanAutonomy } from './autonomy.js';
 import { TASK_KINDS, scopeOfTask } from './control-task-policy.js';
-import { docsRegimeAdopted, requirementsStatus, validateFeatureDocs } from './project-docs.js';
+import { docsRegimeAdopted, requirementsStatus, uxDesignStatus, validateFeatureDocs } from './project-docs.js';
 import { sealRoleInterfaces } from './interface-seal.js';
 import { roleExecutorBinding } from './role-executor-binding.js';
 import { executorTransitionFromResult } from './role-executor-transition.js';
@@ -25,6 +25,15 @@ export const REQUIREMENTS_DOCUMENT_DOCTRINE = [
   'The requirements document (.ariad/docs/REQUIREMENTS.md) is the single source of truth for what the product must be: high-level, plain language, written for humans, no internal IDs and no provenance annotations - it does not cite where requirements came from; it is where they live.',
   'Keep the document high-level throughout: no numeric tuning values, no mechanic formulas or constants, no implementation detail; detail belongs to the Tech Lead\'s feature documents, and milestones carry no requirements detail.',
   'The document closes with a delta section stating ONLY what this version adds, changes, or removes, plus what is explicitly out of scope; the delta must not recount, list, or summarize what the previous version already implemented.',
+].join(' ');
+
+// UX design doctrine (owner rule, 2026-12-06), shared by the PM
+// authoring prompt and the PM plan-review prompt: any project that
+// involves UI settles its UX design with the owner first, and all
+// downstream UI/art work conforms to the settled outline.
+export const UX_DESIGN_DOCUMENT_DOCTRINE = [
+  'For any project that involves UI, the UX design outline (.ariad/docs/UX_DESIGN.md) is the single source of truth for how the product looks and feels: screens and flows, layout, visual style and art direction, and per-surface or per-location style anchors. PM authors it when the project is defined, discusses it with the owner, and a human approves it (ariad project approve-ux-design) before UI or art work is planned on top of it; editing it after approval re-opens the gate.',
+  'Every UI delivery task and every ART_TASK contract must conform to the approved outline and cite it (contract inputs or styleReferences for an ART_TASK); art style that drifts from the outline is a defect in the plan, not a matter of artist taste.',
 ].join(' ');
 
 // PM plan-review convergence bound: after this many PM_PLAN_REVISION rounds
@@ -273,6 +282,27 @@ export function createDefaultV2Roles({
                     summary: reqStatus.exists
                       ? 'REQUIREMENTS_NOT_APPROVED: .ariad/docs/REQUIREMENTS.md exists but is not human-approved (or was edited after approval) \u2014 a human must approve it (ariad project approve-requirements) before decomposition begins.'
                       : 'REQUIREMENTS_NOT_FINALIZED: .ariad/docs/REQUIREMENTS.md is missing \u2014 PM must author the version requirements document (reverse-engineering a baseline from the implemented state when none exists), review it, and a human must approve it (ariad project approve-requirements) before decomposition begins.',
+                    at: new Date().toISOString(),
+                  },
+                };
+              }
+            }
+            // UX design gate (owner rule, 2026-12-06): on a project
+            // that involves UI (art pipeline or UX review enabled),
+            // decomposition starts only from an owner-approved UX
+            // design outline, so UI and art contracts are planned
+            // against a settled design instead of an improvised one.
+            if (docsRegimeAdopted(proj.workspace) && (proj.artPipeline?.enabled === true || proj.uxReview?.enabled === true)) {
+              const uxStatus = uxDesignStatus(proj.workspace);
+              if (!uxStatus.approved) {
+                return {
+                  state: 'NEEDS_HUMAN',
+                  transitionHistory: {
+                    type: 'UX_DESIGN_GATE',
+                    role: 'tech_lead',
+                    summary: uxStatus.exists
+                      ? 'UX_DESIGN_NOT_APPROVED: .ariad/docs/UX_DESIGN.md exists but is not human-approved (or was edited after approval) \u2014 PM must discuss the UX design outline with the owner and a human must approve it (ariad project approve-ux-design) before decomposition begins.'
+                      : 'UX_DESIGN_NOT_FINALIZED: this project involves UI but .ariad/docs/UX_DESIGN.md is missing \u2014 PM must author the UX design outline (screens, flows, visual style, art direction), discuss it with the owner, and a human must approve it (ariad project approve-ux-design) before decomposition begins.',
                     at: new Date().toISOString(),
                   },
                 };
@@ -1193,7 +1223,7 @@ export function createDefaultV2Roles({
       prepare: ({ task }) => {
         const art = artSpecForTask(task);
         return prepareLlm(task, [
-          'You are the independent art reviewer. Judge the produced artifact files themselves against the task contract outputs (target path, format, dimensions or duration, style references, acceptance points).',
+          'You are the independent art reviewer. Judge the produced artifact files themselves against the task contract outputs (target path, format, dimensions or duration, style references, acceptance points) - including conformance with the approved UX design outline (.ariad/docs/UX_DESIGN.md) when the contract cites it: style that drifts from the outline fails even when every file-level point passes.',
           'File existence is not evidence: open and inspect every contract output (view the image, probe the media) and check it against the contract before judging. A file that merely exists at the right path proves nothing about its format, dimensions, or content.',
           'Return PASS only when every contract output satisfies its format, dimensions, style references, and acceptance points. Return NOT_PASS naming the specific defective outputs and defects when production missed the contract.',
           'Return CONTRACT_DEFECT when the contract itself is under-specified: an output without a checkable path, format, or dimensions, or acceptance points that no file inspection could settle. A contract defect is a planning defect returned to the Tech Lead; it is not an artist failure.',
@@ -1749,6 +1779,7 @@ export function createDefaultV2Roles({
             'You are Ariad\'s PM authoring the project requirements document. This is a requirements stage, not a plan review: no decomposition exists yet, and none may start until the document you produce is finalized and human-approved.',
             'Judge from the payload (requests, requirementsStatus, humanDecision), not from memory of earlier sessions: this session is shared across tasks, and the payload is the current record.',
             REQUIREMENTS_DOCUMENT_DOCTRINE,
+            UX_DESIGN_DOCUMENT_DOCTRINE,
             'REVISE, DO NOT REGENERATE: if .ariad/docs/REQUIREMENTS.md already exists - the previous version\'s document, left in the workspace for exactly this - revise THAT document in place: keep its structure and every settled statement that still stands, fold the new requirements in, adjust current-state sections only where the product actually changed, and replace the delta section with this version\'s delta. Never rewrite the document from scratch when one exists; only author a new document where none exists. Write .ariad/docs/REQUIREMENTS.md now: read first (the existing documents under .ariad/docs, the previous generation\'s inventory under .ariad/artifacts/inventory/ - INVENTORY.md, SCHEMA.md and the JSON dumps, when present - and the code), then land the document with your edit/write tools.',
             'If no requirements document exists, establish what the product actually is today from what the previous version actually implemented, and describe that implemented product, organized under the requirement categories customary for this product domain \u2014 for a game: core experience and gameplay, game systems, content, presentation and art, audio, UI and UX, save and lifecycle, platform and performance, quality floor, release readiness \u2014 using a domain template under .ariad/docs/templates/ when the project provides one, instead of categories invented on the spot. Only what is actually implemented belongs in the document. Write carried-forward content as plain present-tense product description: the document describes the product as it stands; it does not narrate what a previous version did. Cover every category the template lists that applies to this product.',
             'Then fold the human\'s new requirements for the coming version (the request instruction in the payload, plus any HUMAN_DECISION in the task history) into the same document, and close the document with the delta section the doctrine above defines - the delta the Tech Lead will plan from.',
@@ -1874,6 +1905,7 @@ export function createDefaultV2Roles({
           'Your yardstick is the human-approved requirements document at .ariad/docs/REQUIREMENTS.md (approval pinned by hash in .ariad/docs/approvals.json), which you maintain only through requirements-authoring tasks - never by editing it during a plan review; the runtime denies such writes, and a requirements change counts only once an authoring task has folded it in and the human has approved the new hash. If this plan embodies product requirements that are not in the approved document, do not accept it — return PLAN_REVISION_REQUIRED and say the requirements must be re-finalized with the human first.',
           'REQUIREMENTS AUTHORSHIP: You own .ariad/docs/REQUIREMENTS.md, and you maintain it only through requirements-authoring tasks. When a project has no requirements document (the normal case for a taken-over or iterated project), authoring one is your first duty, before judging any decomposition: establish what the product actually is today from what the previous version actually implemented - the legacy record, the existing project documents, and the code - organized under the requirement categories customary for the product domain (use a domain template under .ariad/docs/templates/ when the project has one) instead of categories invented on the spot; then fold the human\'s new requirements for the coming version into the same document. When the document is ready, return NEEDS_HUMAN with result.questions asking the human to review the document and approve it (ariad project approve-requirements). If a plan reaches you while the document is missing or unapproved, do not judge the plan on its merits - say the requirements must be finalized and approved first.',
           REQUIREMENTS_DOCUMENT_DOCTRINE,
+          UX_DESIGN_DOCUMENT_DOCTRINE,
           'Review both the logical feature/component tree and the milestone structure. The plan must cover the complete currently-known route to project completion, not stop at the next milestone. Near-term work may be detailed and later milestones coarse. Milestones should be useful integrated checkpoints without forcing unnecessary ceremony.',
           'Review the plan as if this product must be handed to real intended users and be good enough to ship, deliver, or sell within its stated scope. Do not accept a plan merely because individual components have isolated tests.',
           'Every important feature and every milestone must have at least one representative end-to-end user scenario: enter through a real supported product entry point, follow the required user-visible steps without shortcuts, exercise the relevant child capabilities together, and reach the intended user-visible outcome.',

@@ -8,6 +8,9 @@ import { VersionedStore } from '../src/v2/versioned-store.js';
 import { SQLiteV2Store } from '../src/v2/sqlite-store.js';
 import { VersionedTaskStore } from '../src/v2/versioned-task-store.js';
 import { promoteVersionedDraft } from '../src/v2/versioned-promotion.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { projectDocsRoot, recordRequirementsApproval, recordUxDesignApproval } from '../src/v2/project-docs.js';
 import { plannerPrompt, criticPrompt } from '../src/v2/role-prompts.js';
 
 const MEDIA_CONTRACT = { id: 'media', nodeType: 'feature', behavior: ['Media assets exist.'], exportedInterfaces: ['art:A1:hero'] };
@@ -241,4 +244,74 @@ test('critic prompt carries contract completeness only when the pipeline is enab
   assert.match(enabled, /contract completeness/);
   const disabled = criticPrompt({ store: STUB_STORE, project, artifactRoot: '/tmp', task });
   assert.ok(!disabled.includes('ART CONTRACTS'));
+});
+
+// UX design gate (owner rule, 2026-12-06): a UI project settles its
+// UX design outline with the owner before art work is promoted, and
+// once the outline is approved every live ART_TASK contract must
+// cite it.
+function artTaskWithInputs(inputs, styleReferences = ['brief.md']) {
+  const spec = artTaskSpec();
+  spec.contract = {
+    outputs: [{ path: 'assets/hero.png', format: 'png', dimensions: { width: 512, height: 512 }, styleReferences, acceptancePoints: ['opaque background'] }],
+    inputs, consumers: ['T-consumer'],
+  };
+  return spec;
+}
+
+test('UX design reference gate: live ART_TASK contracts must cite the approved outline', (t) => {
+  const noRef = buildStore(t, [artTaskWithInputs([]), CONSUMER]);
+  const errors = noRef.vs.validateVersion(noRef.version, { requireArtContracts: true, requireUxDesignReference: true });
+  assert.ok(errors.some(e => e.includes('A1') && e.includes('UX_DESIGN')), errors.join('; '));
+  assert.deepEqual(noRef.vs.validateVersion(noRef.version, { requireArtContracts: true }), []);
+
+  const withRef = buildStore(t, [artTaskWithInputs(['.ariad/docs/UX_DESIGN.md']), CONSUMER]);
+  assert.deepEqual(withRef.vs.validateVersion(withRef.version, { requireArtContracts: true, requireUxDesignReference: true }), []);
+
+  const viaStyleRefs = buildStore(t, [artTaskWithInputs([], ['.ariad/docs/UX_DESIGN.md']), CONSUMER]);
+  assert.deepEqual(viaStyleRefs.vs.validateVersion(viaStyleRefs.version, { requireArtContracts: true, requireUxDesignReference: true }), []);
+});
+
+function buildPromotionWorkspace(t, tasks) {
+  const dir = mkdtempSync(join(tmpdir(), 'ariad-ux-gate-'));
+  const docs = projectDocsRoot(dir);
+  fs.mkdirSync(docs, { recursive: true });
+  fs.writeFileSync(path.join(docs, 'REQUIREMENTS.md'), '# Requirements\n\nBuild the thing.\n');
+  recordRequirementsApproval(dir, { approvedBy: 'human' });
+  const vs = new VersionedStore(join(dir, 'state.db'));
+  vs.initProject('ux-proj');
+  const draft = vs.createDraft({ createdBy: 'tl' });
+  vs.applyTreeOps([
+    { op: 'upsertContract', contract: MEDIA_CONTRACT },
+    { op: 'upsertTask', task: { id: 'ROOT', taskKind: 'MILESTONE_TASK', title: 'Root', intent: 'Finish', acceptanceCriteria: ['done'], testStrategy: 'review' } },
+    ...tasks.map(task => ({ op: 'upsertTask', task })),
+  ]);
+  t.after(() => { vs.close(); rmSync(dir, { recursive: true, force: true }); });
+  return { vs, dir, docs };
+}
+
+test('promotion of an art draft requires a finalized, approved UX design outline', (t) => {
+  const { vs, dir, docs } = buildPromotionWorkspace(t, [artTaskWithInputs(['.ariad/docs/UX_DESIGN.md']), CONSUMER]);
+  assert.throws(
+    () => promoteVersionedDraft({ versionedStore: vs, workspace: dir, artPipelineEnabled: true }),
+    /UX_DESIGN_NOT_FINALIZED/,
+  );
+  fs.writeFileSync(path.join(docs, 'UX_DESIGN.md'), '# UX Design\n\nStyle.\n');
+  assert.throws(
+    () => promoteVersionedDraft({ versionedStore: vs, workspace: dir, artPipelineEnabled: true }),
+    /UX_DESIGN_NOT_APPROVED/,
+  );
+  recordUxDesignApproval(dir, { approvedBy: 'human' });
+  const result = promoteVersionedDraft({ versionedStore: vs, workspace: dir, artPipelineEnabled: true });
+  assert.equal(result.version > 0, true);
+});
+
+test('promotion with an approved outline still rejects ART contracts that do not cite it', (t) => {
+  const { vs, dir, docs } = buildPromotionWorkspace(t, [artTaskWithInputs([]), CONSUMER]);
+  fs.writeFileSync(path.join(docs, 'UX_DESIGN.md'), '# UX Design\n\nStyle.\n');
+  recordUxDesignApproval(dir, { approvedBy: 'human' });
+  assert.throws(
+    () => promoteVersionedDraft({ versionedStore: vs, workspace: dir, artPipelineEnabled: true }),
+    /TREE_VALIDATION_FAILED.*UX_DESIGN/,
+  );
 });

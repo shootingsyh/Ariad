@@ -8,7 +8,9 @@ import {
   collectFeatureDocDrift,
   projectDocsRoot,
   recordRequirementsApproval,
+  recordUxDesignApproval,
   requirementsStatus,
+  uxDesignStatus,
   validateFeatureDocs,
 } from '../src/v2/project-docs.js';
 
@@ -89,6 +91,27 @@ test('requirements approval pins the approved bytes by hash', () => {
   // Editing the requirements voids the approval until a human re-approves.
   write(path.join(docs, 'REQUIREMENTS.md'), '# Requirements\n\nBuild the other thing.\n');
   status = requirementsStatus(ws);
+  assert.equal(status.exists, true);
+  assert.equal(status.approved, false);
+});
+
+test('UX design approval pins the approved bytes by hash (owner rule 2026-12-06)', () => {
+  const ws = tempWorkspace();
+  const docs = projectDocsRoot(ws);
+  assert.throws(() => recordUxDesignApproval(ws, { approvedBy: 'human' }), /UX_DESIGN\.md does not exist/);
+  write(path.join(docs, 'UX_DESIGN.md'), '# UX Design\n\nScreens, flows, style.\n');
+  let status = uxDesignStatus(ws);
+  assert.equal(status.exists, true);
+  assert.equal(status.approved, false);
+  const approval = recordUxDesignApproval(ws, { approvedBy: 'human', version: 3 });
+  assert.equal(approval.version, 3);
+  status = uxDesignStatus(ws);
+  assert.equal(status.approved, true);
+  assert.equal(status.approval.approvedBy, 'human');
+  // Editing the outline voids the approval until a human re-approves,
+  // and the requirements approval record is left untouched.
+  write(path.join(docs, 'UX_DESIGN.md'), '# UX Design\n\nDifferent style.\n');
+  status = uxDesignStatus(ws);
   assert.equal(status.exists, true);
   assert.equal(status.approved, false);
 });
