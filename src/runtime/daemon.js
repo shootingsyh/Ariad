@@ -12,7 +12,7 @@ import { PiAgentSessionProvider } from './pi-agent-session-provider.js';
 import { createAriadControlTools } from './control-tools.js';
 import { acquireInstanceLock } from './instance-lock.js';
 import { AriadDashboardService } from './dashboard-service.js';
-import { ensureLocalModelService } from './local-model-service.js';
+import { clearWindowHold, ensureLocalModelService, startLocalModelService, stopLocalModelService, writeWindowHold } from './local-model-service.js';
 
 export function daemonPaths(root) {
   const dir = join(root, '.runtime');
@@ -196,12 +196,39 @@ export async function serveAriad(root) {
       log: (...args) => console.log(...args),
     }).catch(error => console.error('[local-model] ensure failed:', error));
   }
+  // Service residency ops (art pipeline): when a local model service
+  // is configured, the scheduler may switch the GPU between llamacpp
+  // and the media stack. The media service is provisioned externally
+  // (per-project ComfyUI provisioning); its residency is established by
+  // llamacpp's absence, so its stop/start are no-ops here and the
+  // switch is: hold marker -> stop llamacpp -> batch -> start llamacpp.
+  const residencyOps = typeof daemonConfig.localModelService === 'string'
+    ? {
+        stopService: async service => (service === 'llama'
+          ? stopLocalModelService({
+              baseUrl: process.env.ARIAD_LLAMACPP_BASE_URL || 'http://127.0.0.1:18080/v1',
+              serviceUnit: daemonConfig.localModelService,
+              log: (...args) => console.log(...args),
+            })
+          : { status: 'stopped' }),
+        startService: async service => (service === 'llama'
+          ? startLocalModelService({
+              baseUrl: process.env.ARIAD_LLAMACPP_BASE_URL || 'http://127.0.0.1:18080/v1',
+              serviceUnit: daemonConfig.localModelService,
+              log: (...args) => console.log(...args),
+            })
+          : { status: 'started' }),
+        writeHold: info => writeWindowHold(info),
+        clearHold: () => clearWindowHold(),
+      }
+    : null;
   const buildId = ariadBuildId();
   const startedAt = new Date().toISOString();
   const manager = new AriadProjectManager({ projectsRoot: root });
   const provider = new PiAgentSessionProvider();
   const service = new AriadService({
     manager, provider,
+    residencyOps,
     reconcileWakePath: join(paths.dir, 'reconcile.wake'),
     // 30s background cadence is plenty: explicit wakes (role results,
     // operator actions, the wake file) still reconcile immediately; this

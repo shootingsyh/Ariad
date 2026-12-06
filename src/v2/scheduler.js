@@ -6,6 +6,7 @@ import { buildExecutionGraph, partitionExecutionGraphs } from './execution-graph
 import { auditTasks, orderCandidates } from './dispatch-fairness.js';
 import { createNextPlanningBatch, isPlannerTask } from './planner-flow.js';
 import { releaseParkedTasks } from './replan-resolution.js';
+import { DEFAULT_RESIDENCY_CONFIG, evaluateMediaSwitch, residencyBatchInFlight, residencyBatchSettled, serviceForRequirements } from './service-residency.js';
 import { applyTaskEvent } from './state-machine.js';
 import { developerTaskPolicyFailure, isApprovalGateTask } from './developer-task-policy.js';
 import { controlTaskPolicyFailure, isAdhocAnalysis, queueOfTask, scopeOfTask, TASK_KINDS } from './control-task-policy.js';
@@ -77,12 +78,91 @@ function systemFailureCount(task) {
 }
 
 export class V2Scheduler {
-  constructor({ store, roles, providers, resources, uxReviewEnabled = false }) {
+  constructor({ store, roles, providers, resources, uxReviewEnabled = false, residency = null }) {
     this.store = store;
     this.roles = roles;
     this.providers = providers;
     this.resources = resources;
+    this.residency = residency;
+    this.residencyIncidents = new Set();
     this.resultExecutor = new RoleResultDispatcher({ store, roles, uxReviewEnabled });
+  }
+
+  // Service residency management (see service-residency.js): one local
+  // GPU, two resident services. While the media service is resident, the
+  // local-llm dispatch gate is shut and only the residency batch's media
+  // work runs. The residency record is durable on the project, so a
+  // daemon restart mid-window resumes here: an unsettled batch simply
+  // continues, a settled one closes by restarting llamacpp first.
+  // Returns the active media residency, or null when llamacpp is
+  // resident (the standing state).
+  async #manageResidency(projectId, allTasks, localHolder, { mayOpen = true } = {}) {
+    const ops = this.residency;
+    const config = { ...DEFAULT_RESIDENCY_CONFIG, ...(ops.config ?? {}) };
+    const project = this.store.getProject(projectId);
+    let residency = project?.serviceResidency ?? null;
+    const nowMs = Date.now();
+
+    if (residency?.service === 'media') {
+      ops.writeHold?.({ windowId: residency.openedAt ?? null, mediaType: residency.mediaType ?? null });
+      const settled = residencyBatchSettled(allTasks, residency);
+      const budgetOut = residency.mediaType === 'video'
+        && nowMs - (Date.parse(residency.openedAt ?? '') || nowMs) > config.videoBudgetMs
+        && !residencyBatchInFlight(allTasks, residency);
+      if (settled || budgetOut) {
+        const started = await ops.startService('llama');
+        if (started?.status === 'started' || started?.status === 'already-up') {
+          try {
+            const fresh = this.store.getProject(projectId);
+            if (fresh?.serviceResidency) {
+              this.store.updateProject?.(projectId, fresh.version, { serviceResidency: null });
+            }
+          } catch { /* a lost clear degrades to a retry next pass */ }
+          ops.clearHold?.();
+          return null;
+        }
+        this.#recordResidencyIncident(projectId, 'ART_WINDOW_RESTART_FAILED', residency.openedAt ?? 'unknown');
+        return residency; // the gate stays shut until the restart lands
+      }
+      return residency;
+    }
+
+    if (!mayOpen) return null;
+    // A switch is taken only once the resident service has drained:
+    // no task holds the local model and no local attempt is in flight.
+    // Triggers are state-based, so a decision that cannot be taken yet
+    // re-fires on a later pass once the drain completes.
+    const localBusy = Boolean(localHolder) || allTasks.some(task =>
+      task.state === 'WORKING' && (task.execution?.resources ?? []).includes(LOCAL_LLM_RESOURCE));
+    const decision = evaluateMediaSwitch({ tasks: allTasks, nowMs, config });
+    if (!decision || localBusy) return null;
+    ops.writeHold?.({ windowId: null, mediaType: decision.mediaType });
+    const stopped = await ops.stopService('llama');
+    if (stopped?.status !== 'stopped' && stopped?.status !== 'already-down') {
+      this.#recordResidencyIncident(projectId, 'ART_WINDOW_STOP_FAILED', decision.mediaType);
+      ops.clearHold?.();
+      return null;
+    }
+    residency = {
+      service: 'media',
+      mediaType: decision.mediaType,
+      batchTaskIds: decision.taskIds,
+      reason: decision.reason,
+      openedAt: new Date(nowMs).toISOString(),
+    };
+    try {
+      const fresh = this.store.getProject(projectId);
+      this.store.updateProject?.(projectId, fresh.version, { serviceResidency: residency });
+    } catch { /* a lost write degrades to per-pass re-evaluation */ }
+    return residency;
+  }
+
+  #recordResidencyIncident(projectId, type, key) {
+    const dedupe = `${projectId}:${type}:${key}`;
+    if (this.residencyIncidents.has(dedupe)) return;
+    this.residencyIncidents.add(dedupe);
+    if (typeof this.store.recordIncident !== 'function') return;
+    this.store.recordIncident({ projectId, taskId: null, type });
   }
 
   #settlePlanningBatches(projectId) {
@@ -157,6 +237,16 @@ export class V2Scheduler {
       // gate (a replan's planning flow, a diagnosis, a submitted
       // result) is never frozen by the wait itself.
       schedulableTasks = schedulableTasks.filter(task => scopeOfTask(task) !== 'delivery');
+    }
+    // Service residency: manage the GPU residency before building
+    // candidates. An open media residency gates the dispatch loop
+    // below; a new one opens only when delivery could actually run
+    // (planning settled, delivery enabled, not paused).
+    let mediaResidency = null;
+    if (this.residency && !adhocOnly && project.artPipeline?.enabled === true) {
+      mediaResidency = await this.#manageResidency(projectId, allTasks, localHolder, {
+        mayOpen: !planningBlocked && !pauseDelivery && deliveryEnabled,
+      });
     }
     const candidates = [];
     // Workflow parents are orchestrators, never Pi role sessions.
@@ -289,6 +379,18 @@ export class V2Scheduler {
       // While a task holds the local model, no other task's local stage
       // may start; the holder's own stages and all cloud stages proceed.
       if (!adhocOnly && localHolder && localHolder.id !== task.id && requirements.includes(LOCAL_LLM_RESOURCE)) continue;
+      // Residency gate: a stage whose service is not resident waits.
+      // Media work dispatches only inside its residency batch; local
+      // work waits out a media residency. Cloud stages (no service
+      // requirement) are unaffected either way.
+      if (this.residency && !adhocOnly) {
+        const neededService = serviceForRequirements(requirements);
+        if (neededService === 'media') {
+          if (!mediaResidency || !(mediaResidency.batchTaskIds ?? []).includes(task.id)) continue;
+        } else if (neededService === 'llama' && mediaResidency) {
+          continue;
+        }
+      }
       if (!this.resources.claim(requirements, task.id)) continue;
 
       const priorAttempts = (task.history ?? []).filter(entry =>

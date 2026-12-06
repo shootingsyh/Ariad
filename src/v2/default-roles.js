@@ -877,7 +877,14 @@ export function createDefaultV2Roles({
     return {
       provider: providerId,
       completionProtocol,
-      resources: modelRef.startsWith('llamacpp/') ? ['local-llm'] : [],
+      resources: [
+        ...(modelRef.startsWith('llamacpp/') ? ['local-llm'] : []),
+        // An ART_TASK's artist stage produces through the local media
+        // stack (ComfyUI / audio bridges): it requires the media
+        // service resident on the GPU (service-residency.js). The
+        // art_reviewer stage is cloud vision work and requires nothing.
+        ...(artPipelineEnabled && task?.taskKind === TASK_KINDS.ART_TASK && task?.stage === 'artist' ? ['local-media'] : []),
+      ],
       executionCapabilities: [...executionCapabilities],
       executionProvenance: {
         ...structuredClone(executionProvenance),

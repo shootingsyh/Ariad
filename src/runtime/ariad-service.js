@@ -27,12 +27,13 @@ export class AriadService {
     manager,
     provider,
     logger = null,
-    sharedResources = new ResourcePool({ 'local-llm': 1 }),
+    sharedResources = new ResourcePool({ 'local-llm': 1, 'local-media': 1 }),
     reconcileWakePath = null,
     safetyIntervalMs = 10 * 60 * 1000,
     onProjectEvent = null,
     onStoreFatal = null,
     memoryCurator = null,
+    residencyOps = null,
   }) {
     if (!manager) throw new Error('AriadService requires manager');
     if (!provider) throw new Error('AriadService requires provider');
@@ -43,6 +44,7 @@ export class AriadService {
     this.onProjectEvent = onProjectEvent;
     this.onStoreFatal = onStoreFatal;
     this.memoryCurator = memoryCurator ?? (provider?.id === 'pi-agent-session' ? new MemoryCurator({ provider, logger }) : null);
+    this.residencyOps = residencyOps;
     this.runtimes = new Map();
     this.signals = new Map();
     this.codeCapabilities = new Map();
@@ -131,6 +133,7 @@ export class AriadService {
         codeIntelligence,
         resolveRoleModel: role => this.manager.status(project.id).roleModels?.[role] ?? null,
         onStoreFatal: this.onStoreFatal,
+        residencyOps: this.residencyOps,
       });
       this.runtimes.set(project.id, runtime);
     }

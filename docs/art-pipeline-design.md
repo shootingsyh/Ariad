@@ -110,69 +110,72 @@ with the fix ART_TASK, a re-verification task for each affected consumer in
 repaired artifact is never re-integrated and the fidelity-repair chain this
 design exists to kill reappears in a new shape.
 
-## Scheduling
+## Scheduling: service residency
 
-ART_TASKs are the highest-priority class. How they run depends on resource
-contention, per the principles above:
+The contended physical resource is the local GPU, capacity 1. Two
+services want it resident: llamacpp, serving the `local-llm` resource
+the local roles require, and the media stack (ComfyUI, audio bridges),
+serving the `local-media` resource an ART_TASK's artist stage requires.
+Only one service is resident at a time, and switching is expensive
+(stop, start, model reload), so work for the non-resident service is
+grouped: it accumulates until a batch justifies a switch. These rules
+live in `src/v2/service-residency.js` and are not art-specific - any
+future GPU-competing service joins by declaring its resource the same
+way. Where no residency ops are configured (no local service to
+contend with), none of this engages and ART_TASKs dispatch flat by
+priority.
 
-- **Uncontended** (production tools need no exclusive local resource): art
-  tasks dispatch by normal priority order. No batching, no windows.
-- **Contended** (the local case: production needs the GPU that llamacpp
-  holds): art tasks are *excluded from normal dispatch* — the scheduler
-  filters ART_TASKs out of `orderCandidates` outside a window — and execute
-  only inside batch windows. Windows are per media type: image, video, and
-  audio batches never mix (different pipelines, VRAM profiles, runtimes) and
-  follow the same rules.
+ART_TASKs are the highest-priority class. In contended mode their
+artist stage is *excluded from normal dispatch* - the scheduler's
+residency gate lets media work run only inside its residency batch,
+and holds local-llm work while the media service is resident. Cloud
+stages (TL/PM/critic, art_reviewer) are unaffected in both states.
+Batches are per media type: image, video, and audio never mix
+(different pipelines, VRAM profiles, runtimes).
 
-Window triggers, any of:
+A switch to the media service is decided when any trigger fires for a
+media type:
 
-1. **Project start** — a project starts or recovers (recovery settled, not
-   merely daemon start) with a pending art backlog: art runs first. Cloud
-   planning (TL/PM/critic) is unaffected and proceeds in parallel.
-2. **Accumulation** — pending ART_TASKs of one media type reach 10, or the
-   oldest pending one has waited 24 hours.
-3. **Blocked consumer** — a non-art task is otherwise READY and is blocked
-   only by unfinished ART_TASK dependencies: open a window immediately,
-   regardless of batch size.
+1. **Blocked consumer** - a non-art task is otherwise READY and is
+   blocked only by unfinished ART_TASK dependencies: switch as soon
+   as the resident service drains, regardless of batch size.
+2. **Accumulation** - pending ART_TASKs of one media type reach 10,
+   or the oldest pending one has waited 24 hours.
+3. **Idle machine** - no local demand is waiting (the only ready
+   local work is itself blocked on this art): run the pending art.
+   This is also the cold-start case: a project that starts with an
+   art backlog does its art first. A momentary gap between local
+   tasks is not idle - ready local work counts as demand.
 
-Inside a window, tasks run blocked-consumer-first, then in feature order,
-oldest first.
-
-Window protocol:
+Switch protocol:
 
 ```text
-local dispatch gate closes (one choke point, shared with the local-LLM
-semaphore: no new local permits are issued)
-  -> drain: wait until the local holder set is empty (never preempt)
-  -> stop llamacpp (full stop; see below) and set the ensure hold marker
-  -> run the media batch: artist -> art_reviewer loop until every task in
-     the batch is DONE or routed out (debugger / human gate)
-  -> clear the hold marker, restart llamacpp
-  -> reopen the dispatch gate
+trigger fires
+  -> drain: no switch while a task holds the local model or a local
+     attempt is in flight (never preempt; tasks are atomic) - the
+     decision is state-based and re-fires once the drain completes
+  -> write the ensure hold marker, stop llamacpp (full stop; sleep
+     leaves ~1.5 GB resident and any stray request wakes it, a full
+     stop is deterministic and restart costs ~15 s)
+  -> persist the residency record on the project {service, mediaType,
+     batchTaskIds, reason, openedAt} and run the batch: the batch
+     pins the residency until every task in it is DONE or routed out
+     (debugger / human gate), so the artist -> art_reviewer -> fix
+     loop stays inside one residency instead of ping-ponging switches
+  -> clear the hold marker, restart llamacpp, resume local dispatch
 ```
 
-llama service control is a new capability of `local-model-service` (today it
-only has `ensureLocalModelService`): explicit stop and start, owned by the
-window protocol. While a window is open it writes a hold marker that the
-llama-ensure cron checks before acting — during a window the service is
-*intentionally* down, and ensure must not resurrect a competing instance
-with its own flags or race the unit for the port. If the restart fails, the
-dispatch gate stays closed, local attempts are never issued against a dead
-port, and the failure is raised as a system incident.
+Inside a batch, tasks run blocked-consumer-first, then in feature
+order, oldest first. Video batches carry a budget (default 60 minutes
+of generation wall-clock per window, configurable): tasks past the
+budget roll to the next window once nothing is in flight.
 
-Full stop, not idle sleep: sleep leaves ~1.5 GB resident and any stray
-request wakes the server mid-batch; a full stop is deterministic and the
-measured restart cost is ~15 s.
-
-Video windows carry a budget (default: 60 minutes of generation wall-clock
-per window, configurable per project); tasks beyond the budget roll to the
-next window so one video batch cannot starve the local queue for hours.
-
-Window state is durable, not in-memory: which window is open, for which
-media type, and its phase live in the store. If the daemon dies mid-window,
-recovery first restarts llamacpp and closes the gate normally, then resumes
-dispatch; a window that cannot close within its timeout raises a human gate
-rather than holding the GPU forever, with a manual override to force-close.
+If the llamacpp restart fails, the local dispatch gate stays closed,
+no attempt is issued against a dead port, and the failure is raised
+as a system incident; the close is retried on later passes. The
+residency record is durable, so a daemon that dies mid-window
+recovers by resuming here: an unsettled batch continues, a settled
+one closes by restarting llamacpp before any local dispatch.
 
 ## Migration
 

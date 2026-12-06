@@ -46,11 +46,12 @@ export class StandaloneProjectRuntime {
     project,
     provider,
     resolveRoleModel,
-    sharedResources = new ResourcePool({ 'local-llm': 1 }),
+    sharedResources = new ResourcePool({ 'local-llm': 1, 'local-media': 1 }),
     sourceControl = null,
     executionCapabilities = [],
     executionProvenance = {},
     incidentSink = null,
+    residencyOps = null,
     codeIntelligence = null,
     onStoreFatal = null,
     storeFatalThreshold = 3,
@@ -167,6 +168,7 @@ export class StandaloneProjectRuntime {
       roles: roleRegistry,
       providers,
       resources: this.resources,
+      residency: residencyOps,
     });
     this.supervisor = new V2Supervisor({
       store: this.store,
