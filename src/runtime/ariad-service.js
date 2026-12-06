@@ -288,10 +288,14 @@ export class AriadService {
       PROJECT_CONTROL_MACHINE.resolve(current.desiredState, 'RESUME'),
       { ...audit, action: 'RESUME' },
     );
-    let recoveredTasks = [];
-    if (current.executionState === 'FAILED') {
-      const runtime = this.runtimeFor(this.manager.status(name));
-      recoveredTasks = runtime.resumeSystemBlocked('MANUAL_RESUME_AFTER_FAILED_PROJECT');
+    // Recovery of system-blocked tasks is a task-level affair (owner
+    // decision 2026-12-06): a resume recovers whatever tasks are
+    // blocked, independent of the project execution-state label, which
+    // no longer derives from blocked tasks. A stale FAILED label left
+    // by a reconcile-loop failure still resets to IDLE on recovery.
+    const runtime = this.runtimeFor(this.manager.status(name));
+    const recoveredTasks = runtime.resumeSystemBlocked('MANUAL_RESUME');
+    if (recoveredTasks.length && current.executionState === 'FAILED') {
       this.manager.setExecutionState(name, 'IDLE');
     }
     this.wake('resumed');

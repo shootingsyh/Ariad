@@ -35,7 +35,7 @@ test('project state is derived by ordered declarative rules', () => {
   );
   assert.equal(
     deriveProjectExecutionState({ tasks: [delivery('SYSTEM_BLOCKED')] }),
-    'FAILED',
+    'IDLE',
   );
   assert.equal(
     deriveProjectExecutionState({
@@ -77,7 +77,7 @@ test('project control lifecycle is declared rather than hard-coded in service me
   );
 });
 
-test('project halts when a blocked task has no diagnosis of its own', () => {
+test('a blocked task without a diagnosis of its own does not fail the project', () => {
   const delivery = (state, id, extra = {}) => ({ taskKind: 'MILESTONE_TASK', state, id, ...extra });
   const run = { provider: 'p', externalId: 'run-1' };
   // One covered block (the supervisor's diagnosis session is live on
@@ -88,13 +88,14 @@ test('project halts when a blocked task has no diagnosis of its own', () => {
     }),
     'RUNNING',
   );
-  // A second blocked task without a diagnosis of its own halts the
-  // project, even though another task's diagnosis is active.
+  // A second blocked task without a diagnosis of its own is a
+  // task-level problem only: even with another task's diagnosis active
+  // the project does not fail - with nothing else in flight it idles.
   assert.equal(
     deriveProjectExecutionState({
       tasks: [delivery('SYSTEM_BLOCKED', 'a', { diagnosisRun: run }), delivery('SYSTEM_BLOCKED', 'b')],
     }),
-    'FAILED',
+    'IDLE',
   );
   // A blocked task that is not diagnosis-eligible (a delivery task
   // parked in the debugger stage) neither needs coverage nor provides it.
@@ -108,7 +109,7 @@ test('project halts when a blocked task has no diagnosis of its own', () => {
     'RUNNING',
   );
   // A planning task parked in the debugger stage is diagnosis-eligible:
-  // covered it runs, uncovered it halts.
+  // covered it runs; uncovered it is still only a task-level block.
   const planning = { taskKind: 'PLANNING', stage: 'project_debugger', state: 'SYSTEM_BLOCKED', id: 'p1' };
   assert.equal(
     deriveProjectExecutionState({ tasks: [{ ...planning, diagnosisRun: run }] }),
@@ -116,6 +117,6 @@ test('project halts when a blocked task has no diagnosis of its own', () => {
   );
   assert.equal(
     deriveProjectExecutionState({ tasks: [planning] }),
-    'FAILED',
+    'IDLE',
   );
 });

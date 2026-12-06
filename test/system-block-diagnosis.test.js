@@ -268,8 +268,9 @@ test('sessions that die without a verdict are retried, then the supervisor stops
   assert.equal(task.state, 'SYSTEM_BLOCKED');
   assert.equal(task.diagnosisRun, null);
   assert.equal(task.history.filter(e => e.type === 'SYSTEM_DIAGNOSIS_ATTEMPT').length, 3);
-  // With no live session and the attempt budget spent, the project halts.
-  assert.equal(deriveProjectExecutionState({ tasks: store.listAllTasks('p') }), 'FAILED');
+  // With no live session and the attempt budget spent, the block stays
+  // a task-level problem: the project does not fail over it.
+  assert.equal(deriveProjectExecutionState({ tasks: store.listAllTasks('p') }), 'IDLE');
 });
 
 test('a provider-terminal verdict rides on the poll status itself', async () => {

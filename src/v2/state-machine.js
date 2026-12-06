@@ -117,20 +117,17 @@ export const PROJECT_STATE_RULES = Object.freeze([
   {
     // RUNNING while blocked tasks are being diagnosed only when EVERY
     // diagnosis-eligible blocked task has the supervisor's diagnosis
-    // session live on it (diagnosisRun). A blocked task without one -
-    // the one-at-a-time limit leaves it unserved on purpose, and an
-    // auto-carry-exhausted block waits on the operator - falls through
-    // to FAILED: concurrent system failures halt the project instead
-    // of fanning out parallel diagnoses that mask the halt.
+    // session live on it (diagnosisRun). Blocked tasks are a task-level
+    // concern (owner decision 2026-12-06): they never fail the project.
+    // A blocked task without a live session - the one-at-a-time limit
+    // leaves it unserved on purpose, and an auto-carry-exhausted block
+    // waits on the operator - falls through to the generic rules below
+    // like any other task state.
     state: 'RUNNING',
     when: ({ tasks }) => {
       const blocked = tasks.filter(isDiagnosisEligible);
       return blocked.length > 0 && blocked.every(task => task.diagnosisRun?.externalId);
     },
-  },
-  {
-    state: 'FAILED',
-    when: ({ tasks }) => tasks.some(task => task.state === 'SYSTEM_BLOCKED'),
   },
   {
     state: 'PLANNING',
