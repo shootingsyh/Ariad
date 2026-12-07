@@ -28,6 +28,15 @@ export function buildExecutionGraph(tasks, externalStates = null) {
         // edge must not fail the whole graph and stall the project.
         // Anything else absent is a genuine dangling dependency.
         if (externalStates && EXTERNALLY_SATISFIED_STATES.has(externalStates.get(depId))) continue;
+        // A prerequisite that exists in the ledger but has not finished
+        // is an external prerequisite: the edge stays in the dependent's
+        // prerequisite set (isRunnable keeps it waiting this pass) but
+        // contributes no node or ordering constraint to this subgraph.
+        if (externalStates && externalStates.has(depId)) {
+          prerequisites.get(task.id).add(depId);
+          continue;
+        }
+        // Anything else absent is a genuine dangling dependency.
         throw new Error(`task ${task.id} depends on unknown task ${depId}`);
       }
       if (graphKey(dep) !== graphKey(task)) {
@@ -54,7 +63,9 @@ export function buildExecutionGraph(tasks, externalStates = null) {
     addEdge(prerequisites, dependents, task.id, parent.id);
   }
 
-  const indegree = new Map([...prerequisites].map(([id, deps]) => [id, deps.size]));
+  // External prerequisites never resolve inside this graph, so they do
+  // not count toward the ordering indegree; isRunnable still sees them.
+  const indegree = new Map([...prerequisites].map(([id, deps]) => [id, [...deps].filter(depId => byId.has(depId)).length]));
   const queue = tasks.filter(task => indegree.get(task.id) === 0).map(task => task.id).sort();
   const order = [];
 

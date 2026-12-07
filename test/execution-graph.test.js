@@ -84,11 +84,19 @@ test('external prerequisite: SKIPPED and OBSOLETE ledger states are also satisfi
   assert.equal(graph.isRunnable(b), true);
 });
 
-test('external prerequisite: a dep outside the set that is not terminal still throws', () => {
+test('external prerequisite: an unfinished ledger dep keeps the dependent waiting, no throw', () => {
   const main = task('main', { dependsOn: ['predecessor'] });
+  const graph = buildExecutionGraph([main], new Map([['predecessor', 'READY']]));
+  assert.deepEqual(graph.prerequisitesOf('main'), ['predecessor']);
+  assert.equal(graph.isRunnable(main), false);
+  assert.deepEqual(graph.order, ['main']);
+});
+
+test('external prerequisite: a dep absent from the ledger entirely still throws', () => {
+  const main = task('main', { dependsOn: ['ghost'] });
   assert.throws(
-    () => buildExecutionGraph([main], new Map([['predecessor', 'READY']])),
-    /depends on unknown task predecessor/,
+    () => buildExecutionGraph([main], new Map([['predecessor', 'DONE']])),
+    /depends on unknown task ghost/,
   );
 });
 
