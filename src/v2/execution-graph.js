@@ -6,7 +6,11 @@ function addEdge(prerequisites, dependents, from, to) {
   dependents.get(from).add(to);
 }
 
-export function buildExecutionGraph(tasks) {
+// Terminal states in the full ledger: a prerequisite that already
+// reached one of these is satisfied by definition, wherever it sits.
+const EXTERNALLY_SATISFIED_STATES = new Set(['DONE', 'SKIPPED', 'OBSOLETE']);
+
+export function buildExecutionGraph(tasks, externalStates = null) {
   const byId = new Map(tasks.map(task => [task.id, task]));
   if (byId.size !== tasks.length) throw new Error('duplicate task ids in execution graph');
 
@@ -16,7 +20,16 @@ export function buildExecutionGraph(tasks) {
   for (const task of tasks) {
     for (const depId of task.dependsOn ?? []) {
       const dep = byId.get(depId);
-      if (!dep) throw new Error(`task ${task.id} depends on unknown task ${depId}`);
+      if (!dep) {
+        // Graphs are routinely built from a subset of the ledger (the
+        // schedulable set, an open residency batch snapshot). A
+        // prerequisite outside the subset that already reached a
+        // terminal state in the full ledger is satisfied - skipping the
+        // edge must not fail the whole graph and stall the project.
+        // Anything else absent is a genuine dangling dependency.
+        if (externalStates && EXTERNALLY_SATISFIED_STATES.has(externalStates.get(depId))) continue;
+        throw new Error(`task ${task.id} depends on unknown task ${depId}`);
+      }
       if (graphKey(dep) !== graphKey(task)) {
         throw new Error(`task ${task.id} depends outside graph ${graphKey(task)}: ${depId}`);
       }
@@ -98,7 +111,7 @@ export function buildExecutionGraph(tasks) {
   };
 }
 
-export function partitionExecutionGraphs(tasks) {
+export function partitionExecutionGraphs(tasks, externalStates = null) {
   const groups = new Map();
   for (const task of tasks) {
     const key = graphKey(task);
@@ -108,6 +121,6 @@ export function partitionExecutionGraphs(tasks) {
   }
   return [...groups.entries()].map(([key, items]) => ({
     key,
-    graph: buildExecutionGraph(items),
+    graph: buildExecutionGraph(items, externalStates),
   }));
 }

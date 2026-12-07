@@ -57,13 +57,13 @@ export function localHoldWasInterrupted(task) {
   return false;
 }
 
-function topologicalOrder(tasks) {
-  const graph = buildExecutionGraph(tasks);
+function topologicalOrder(tasks, externalStates = null) {
+  const graph = buildExecutionGraph(tasks, externalStates);
   return graph.order.map(id => graph.byId.get(id));
 }
 
-function partitionGraphs(tasks) {
-  return partitionExecutionGraphs(tasks).map(({ key, graph }) => ({ key, tasks: graph.tasks }));
+function partitionGraphs(tasks, externalStates = null) {
+  return partitionExecutionGraphs(tasks, externalStates).map(({ key, graph }) => ({ key, tasks: graph.tasks }));
 }
 
 function systemFailureCount(task) {
@@ -262,7 +262,8 @@ export class V2Scheduler {
     // Workflow parents are orchestrators, never Pi role sessions.
     // They must not be dispatched until a durable workflow executor owns them.
 
-    for (const { key, graph } of partitionExecutionGraphs(schedulableTasks)) {
+    const allTaskStates = new Map(allTasks.map(task => [task.id, task.state]));
+    for (const { key, graph } of partitionExecutionGraphs(schedulableTasks, allTaskStates)) {
       for (const task of graph.tasks) {
         if (!graph.isRunnable(task) || task.taskKind === TASK_KINDS.WORKFLOW) continue;
         // Approval gates are control-plane authorization records, never
@@ -365,7 +366,7 @@ export class V2Scheduler {
           : this.store.listAllTasks(projectId);
       const sameGraphTasks = graphTasks
         .filter(item => graphKey(item) === graphKey(task));
-      const graph = buildExecutionGraph(sameGraphTasks);
+      const graph = buildExecutionGraph(sameGraphTasks, new Map(this.store.listAllTasks(projectId).map(t => [t.id, t.state])));
       const fresh = graph.byId.get(task.id);
       if (!graph.isRunnable(fresh)) continue;
 

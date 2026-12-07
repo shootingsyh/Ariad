@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildExecutionGraph } from '../src/v2/execution-graph.js';
+import { buildExecutionGraph, partitionExecutionGraphs } from '../src/v2/execution-graph.js';
 
 const task = (id, extra = {}) => ({ id, state: 'READY', dependsOn: [], ...extra });
 
@@ -67,4 +67,39 @@ test('a task with no parentage behaves exactly as before', () => {
   const graph = buildExecutionGraph([dep, main]);
   assert.equal(graph.isRunnable(main), true);
   assert.deepEqual(graph.prerequisitesOf('main'), ['dep']);
+});
+
+test('external prerequisite: a dep outside the set that is DONE in the ledger is satisfied', () => {
+  const main = task('main', { dependsOn: ['predecessor'] });
+  const graph = buildExecutionGraph([main], new Map([['predecessor', 'DONE']]));
+  assert.deepEqual(graph.prerequisitesOf('main'), []);
+  assert.equal(graph.isRunnable(main), true);
+});
+
+test('external prerequisite: SKIPPED and OBSOLETE ledger states are also satisfied', () => {
+  const a = task('a', { dependsOn: ['gone-a'] });
+  const b = task('b', { dependsOn: ['gone-b'] });
+  const graph = buildExecutionGraph([a, b], new Map([['gone-a', 'SKIPPED'], ['gone-b', 'OBSOLETE']]));
+  assert.equal(graph.isRunnable(a), true);
+  assert.equal(graph.isRunnable(b), true);
+});
+
+test('external prerequisite: a dep outside the set that is not terminal still throws', () => {
+  const main = task('main', { dependsOn: ['predecessor'] });
+  assert.throws(
+    () => buildExecutionGraph([main], new Map([['predecessor', 'READY']])),
+    /depends on unknown task predecessor/,
+  );
+});
+
+test('external prerequisite: without ledger states an absent dep still throws', () => {
+  const main = task('main', { dependsOn: ['predecessor'] });
+  assert.throws(() => buildExecutionGraph([main]), /depends on unknown task predecessor/);
+});
+
+test('external prerequisite: partitionExecutionGraphs forwards ledger states', () => {
+  const main = task('main', { dependsOn: ['predecessor'] });
+  const groups = partitionExecutionGraphs([main], new Map([['predecessor', 'DONE']]));
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].graph.isRunnable(main), true);
 });
