@@ -37,10 +37,12 @@ test('classifyDaemonState implements the watchdog matrix', () => {
   assert.equal(classifyDaemonState({ ...base, ping: null, pidAlive: true, heartbeatAgeMs: 1000 }), 'busy');
   assert.equal(classifyDaemonState({ ...base, ping: null, pidAlive: true, heartbeatAgeMs: 60000 }), 'hung');
   assert.equal(classifyDaemonState({ ...base, ping: null, pidAlive: true, heartbeatAgeMs: null }), 'hung');
-  // Defaults match the one-minute beat: a 60s-old heartbeat is normal,
-  // three missed beats (180s) is hung.
+  // Defaults: a busy daemon can stall its heartbeat for minutes (long
+  // reconcile rounds over a large task ledger), so a 5-minute-old
+  // heartbeat is still busy; 10 minutes without a beat is hung.
   assert.equal(classifyDaemonState({ ping: null, pidAlive: true, heartbeatAgeMs: 60000, localBuildId: 'B' }), 'busy');
-  assert.equal(classifyDaemonState({ ping: null, pidAlive: true, heartbeatAgeMs: 200000, localBuildId: 'B' }), 'hung');
+  assert.equal(classifyDaemonState({ ping: null, pidAlive: true, heartbeatAgeMs: 300000, localBuildId: 'B' }), 'busy');
+  assert.equal(classifyDaemonState({ ping: null, pidAlive: true, heartbeatAgeMs: 700000, localBuildId: 'B' }), 'hung');
 });
 
 test('daemonLiveness reads pid and heartbeat files', () => {

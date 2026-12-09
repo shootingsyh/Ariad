@@ -27,12 +27,26 @@ test('an already-up endpoint is left alone', async () => {
   assert.equal(starts, 0);
 });
 
-test('a down endpoint is started and awaited until reachable', async () => {
+test('an endpoint that answers on a pre-start retry is left alone', async () => {
   let probes = 0;
   let startedWith = null;
   const result = await ensureLocalModelService({
     baseUrl: BASE, serviceUnit: UNIT,
     probe: async () => { probes += 1; return { reachable: probes >= 3 }; },
+    startService: async unit => { startedWith = unit; },
+    sleep: async () => {},
+    timeoutMs: 60000, intervalMs: 1,
+  });
+  assert.equal(result.status, 'already-up');
+  assert.equal(startedWith, null);
+});
+
+test('a down endpoint is started and awaited until reachable', async () => {
+  let probes = 0;
+  let startedWith = null;
+  const result = await ensureLocalModelService({
+    baseUrl: BASE, serviceUnit: UNIT,
+    probe: async () => { probes += 1; return { reachable: probes >= 5 }; },
     startService: async unit => { startedWith = unit; },
     sleep: async () => {},
     timeoutMs: 60000, intervalMs: 1,
@@ -57,6 +71,7 @@ test('a start failure is reported, never thrown', async () => {
     baseUrl: BASE, serviceUnit: UNIT,
     probe: async () => ({ reachable: false, error: 'refused' }),
     startService: async () => { throw new Error('systemctl missing'); },
+    sleep: async () => {},
   });
   assert.equal(result.status, 'start-failed');
   assert.match(result.reason, /systemctl missing/);
@@ -133,11 +148,25 @@ test('stop: a stop failure is reported, never thrown', async () => {
   assert.match(result.reason, /systemctl missing/);
 });
 
+test('start: an endpoint that answers on a pre-start retry is left alone', async () => {
+  let probes = 0;
+  let starts = 0;
+  const result = await startLocalModelService({
+    baseUrl: BASE, serviceUnit: UNIT,
+    probe: async () => { probes += 1; return { reachable: probes >= 3 }; },
+    startService: async () => { starts += 1; },
+    sleep: async () => {},
+    timeoutMs: 60000, intervalMs: 1,
+  });
+  assert.equal(result.status, 'already-up');
+  assert.equal(starts, 0);
+});
+
 test('start: a down endpoint is started and awaited (window-close path)', async () => {
   let probes = 0;
   const result = await startLocalModelService({
     baseUrl: BASE, serviceUnit: UNIT,
-    probe: async () => { probes += 1; return { reachable: probes >= 3 }; },
+    probe: async () => { probes += 1; return { reachable: probes >= 5 }; },
     startService: async () => {},
     sleep: async () => {},
     timeoutMs: 60000, intervalMs: 1,

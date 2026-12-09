@@ -40,6 +40,22 @@ async function waitForEndpoint({ baseUrl, probe, sleep, timeoutMs, intervalMs, w
   }
 }
 
+// Probe the endpoint a few times before concluding it is down. A busy
+// llama-server (both slots mid-generation over a large KV cache) can
+// take longer than one short probe timeout to answer /models; starting
+// the systemd unit on that evidence alone restarts a healthy server and
+// throws away its loaded model. A refused connection fails fast, so a
+// genuinely down endpoint only pays the retry sleeps.
+async function probeBeforeStart({ baseUrl, probe, sleep, attempts, intervalMs, timeoutMs }) {
+  let last = null;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    last = await probe(baseUrl, { timeoutMs }).catch(() => null);
+    if (last?.reachable) return last;
+    if (attempt + 1 < attempts) await sleep(intervalMs);
+  }
+  return last;
+}
+
 /**
  * Make sure the configured local model endpoint is serving, starting its
  * systemd user service when it is not. Configured via the daemon config
@@ -57,13 +73,16 @@ export async function ensureLocalModelService({
   sleep = defaultSleep,
   timeoutMs = 180000,
   intervalMs = 2000,
+  probeAttempts = 3,
+  probeRetryIntervalMs = 3000,
+  probeTimeoutMs = 10000,
   log = () => {},
 } = {}) {
   if (!isValidLocalModelServiceUnit(serviceUnit)) {
     return { status: 'skipped', reason: 'no valid localModelService configured' };
   }
   try {
-    const first = await probe(baseUrl);
+    const first = await probeBeforeStart({ baseUrl, probe, sleep, attempts: probeAttempts, intervalMs: probeRetryIntervalMs, timeoutMs: probeTimeoutMs });
     if (first?.reachable) return { status: 'already-up', baseUrl };
     log(`[local-model] endpoint ${baseUrl} not reachable (${first?.error ?? 'unknown error'}); starting ${serviceUnit}`);
     await startService(serviceUnit);
@@ -96,13 +115,16 @@ export async function startLocalModelService({
   sleep = defaultSleep,
   timeoutMs = 180000,
   intervalMs = 2000,
+  probeAttempts = 3,
+  probeRetryIntervalMs = 3000,
+  probeTimeoutMs = 10000,
   log = () => {},
 } = {}) {
   if (!isValidLocalModelServiceUnit(serviceUnit)) {
     return { status: 'skipped', reason: 'no valid localModelService configured' };
   }
   try {
-    const first = await probe(baseUrl).catch(() => null);
+    const first = await probeBeforeStart({ baseUrl, probe, sleep, attempts: probeAttempts, intervalMs: probeRetryIntervalMs, timeoutMs: probeTimeoutMs });
     if (first?.reachable) return { status: 'already-up', baseUrl };
     await startService(serviceUnit);
   } catch (error) {

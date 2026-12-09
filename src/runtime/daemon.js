@@ -50,7 +50,7 @@ export function daemonLiveness(root, { now = Date.now() } = {}) {
  * heartbeat -> hung (kill and respawn; a second live daemon must never
  * share one projects root).
  */
-export function classifyDaemonState({ ping, pidAlive: alive, heartbeatAgeMs, localBuildId, hungAfterMs = 180000 }) {
+export function classifyDaemonState({ ping, pidAlive: alive, heartbeatAgeMs, localBuildId, hungAfterMs = 600000 }) {
   if (ping) return ping.buildId === localBuildId ? 'use' : 'stale';
   if (!alive) return 'spawn';
   if (heartbeatAgeMs != null && heartbeatAgeMs <= hungAfterMs) return 'busy';
@@ -91,7 +91,7 @@ export function daemonRequest(root, input, { timeoutMs = 20000 } = {}) {
   });
 }
 
-export async function ensureAriadDaemon(root, { timeoutMs = 8000, buildId = ariadBuildId(), hungAfterMs = 180000 } = {}) {
+export async function ensureAriadDaemon(root, { timeoutMs = 8000, buildId = ariadBuildId(), hungAfterMs = 600000 } = {}) {
   const paths = daemonPaths(root);
   const attemptPing = async ms => {
     try { return await daemonRequest(root, { action: 'ping' }, { timeoutMs: ms }); } catch { return null; }
