@@ -226,3 +226,45 @@ test('runtime construction syncs the manifest artPipeline flag into the store pr
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('batch settlement: a member parked in WAITING_REPLAN settles the batch', () => {
+  const residency = { batchTaskIds: ['a1', 'a2'] };
+  const parked = [artTask('a1', 'image', { state: 'DONE' }), artTask('a2', 'image', { state: 'WAITING_REPLAN' })];
+  assert.equal(residencyBatchSettled(parked, residency), true);
+  assert.equal(residencyBatchInFlight(parked, residency), false);
+  const stillFlying = [artTask('a1', 'image', { state: 'WORKING' }), artTask('a2', 'image', { state: 'WAITING_REPLAN' })];
+  assert.equal(residencyBatchSettled(stillFlying, residency), false);
+});
+
+// Regression (SRPG, 2026-12-08): an image window whose batch held a
+// task parked in WAITING_REPLAN could never settle - the parked
+// task's prerequisites were local tasks the open window itself was
+// gating - so the window held the GPU and the whole local queue
+// stalled for over a day. A parked member must release the window;
+// the replan path keeps owning the parked task itself.
+test('window with a parked (WAITING_REPLAN) batch member closes and unblocks local work', async () => {
+  const { dir, store, scheduler, calls } = makeWorld();
+  try {
+    store.createTask({
+      id: 'A1', projectId: 'P', taskKind: 'ART_TASK', scope: 'delivery',
+      stage: 'artist', state: 'WAITING_REPLAN', dependsOn: [], mediaType: 'image',
+      contract: { outputs: [{ path: 'assets/a.png', format: 'png' }], consumers: [] },
+    });
+    store.createTask({
+      id: 'L1', projectId: 'P', taskKind: 'FEATURE_TASK', scope: 'delivery',
+      stage: 'developer', state: 'READY', dependsOn: [],
+    });
+    const project = store.getProject('P');
+    store.updateProject('P', project.version, {
+      serviceResidency: {
+        service: 'media', mediaType: 'image', batchTaskIds: ['A1'],
+        reason: 'blocked-consumer', openedAt: new Date().toISOString(),
+      },
+    });
+    await scheduler.tick('P');
+    assert.deepEqual(calls.filter(c => c.startsWith('start')), ['start:llama']);
+    assert.equal(store.getProject('P').serviceResidency ?? null, null);
+    assert.equal(store.getTask('L1').state, 'WORKING');
+    assert.equal(store.getTask('A1').state, 'WAITING_REPLAN');
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});

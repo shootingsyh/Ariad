@@ -155,11 +155,20 @@ export function evaluateMediaSwitch({ tasks = [], nowMs = Date.now(), config = {
   return null;
 }
 
-const BATCH_SETTLED_STATES = new Set(['DONE', 'SKIPPED', 'OBSOLETE', 'NEEDS_HUMAN', 'SYSTEM_BLOCKED', 'BLOCKED']);
+const BATCH_SETTLED_STATES = new Set(['DONE', 'SKIPPED', 'OBSOLETE', 'NEEDS_HUMAN', 'SYSTEM_BLOCKED', 'BLOCKED', 'WAITING_REPLAN']);
 
 // A batch is settled when every task in it reached a state where it
 // will not produce more work inside this residency: finished, or
-// routed out (parked on a human gate, blocked, retired).
+// routed out (parked on a human gate, blocked, retired, or parked
+// pending replan). WAITING_REPLAN belongs here: a parked task needs
+// planning - and often local prerequisites the open window itself is
+// gating - before it can produce media work again, so counting it
+// as unsettled deadlocks the window against the local queue (SRPG,
+// 2026-12-08: a batch member parked on two local split tasks held
+// its window, and with it the whole local queue, for over a day).
+// In-flight members still block settlement on their own (WORKING
+// and RESULT_READY are not in this set), so a live batch never
+// closes early.
 export function residencyBatchSettled(tasks = [], residency = null) {
   if (!residency?.batchTaskIds?.length) return true;
   const byId = new Map(tasks.map(task => [task.id, task]));
