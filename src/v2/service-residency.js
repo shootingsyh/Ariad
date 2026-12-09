@@ -169,12 +169,20 @@ const BATCH_SETTLED_STATES = new Set(['DONE', 'SKIPPED', 'OBSOLETE', 'NEEDS_HUMA
 // In-flight members still block settlement on their own (WORKING
 // and RESULT_READY are not in this set), so a live batch never
 // closes early.
-export function residencyBatchSettled(tasks = [], residency = null) {
+export function residencyBatchSettled(tasks = [], residency = null, { isRunnable = null } = {}) {
   if (!residency?.batchTaskIds?.length) return true;
   const byId = new Map(tasks.map(task => [task.id, task]));
   return residency.batchTaskIds.every(id => {
     const task = byId.get(id);
-    return !task || BATCH_SETTLED_STATES.has(task.state);
+    if (!task || BATCH_SETTLED_STATES.has(task.state)) return true;
+    // With a runnability oracle, a member that cannot run inside
+    // this window (its prerequisites are unmet - typically local
+    // work the window itself is gating) does not hold the window
+    // either: closing lets those prerequisites proceed, and a
+    // later window serves the member once it is runnable. The
+    // caller consults the oracle only when nothing is in flight,
+    // so a live batch is never closed from under its work.
+    return isRunnable ? !isRunnable(task) : false;
   });
 }
 

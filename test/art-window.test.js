@@ -268,3 +268,43 @@ test('window with a parked (WAITING_REPLAN) batch member closes and unblocks loc
     assert.equal(store.getTask('A1').state, 'WAITING_REPLAN');
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('batch settlement with a runnability oracle: unrunnable members release, runnable hold', () => {
+  const residency = { batchTaskIds: ['a1', 'a2'] };
+  const tasks = [artTask('a1'), artTask('a2')];
+  assert.equal(residencyBatchSettled(tasks, residency), false);
+  assert.equal(residencyBatchSettled(tasks, residency, { isRunnable: () => false }), true);
+  assert.equal(residencyBatchSettled(tasks, residency, { isRunnable: task => task.id === 'a1' }), false);
+});
+
+// Regression (SRPG, 2026-12-08, second half of the same stall): the
+// batch also held two artist tasks whose only prerequisite was a
+// local developer task the open window was gating. They were READY
+// but could never run inside the window, so the window had to close
+// for their prerequisite - not for them.
+test('window closes when batch members are READY but unrunnable behind gated local work', async () => {
+  const { dir, store, scheduler, calls } = makeWorld();
+  try {
+    store.createTask({
+      id: 'L0', projectId: 'P', taskKind: 'FEATURE_TASK', scope: 'delivery',
+      stage: 'developer', state: 'READY', dependsOn: [],
+    });
+    store.createTask({
+      id: 'A2', projectId: 'P', taskKind: 'ART_TASK', scope: 'delivery',
+      stage: 'artist', state: 'READY', dependsOn: ['L0'], mediaType: 'image',
+      contract: { outputs: [{ path: 'assets/a2.png', format: 'png' }], consumers: [] },
+    });
+    const project = store.getProject('P');
+    store.updateProject('P', project.version, {
+      serviceResidency: {
+        service: 'media', mediaType: 'image', batchTaskIds: ['A2'],
+        reason: 'blocked-consumer', openedAt: new Date().toISOString(),
+      },
+    });
+    await scheduler.tick('P');
+    assert.deepEqual(calls.filter(c => c.startsWith('start')), ['start:llama']);
+    assert.equal(store.getProject('P').serviceResidency ?? null, null);
+    assert.equal(store.getTask('L0').state, 'WORKING');
+    assert.equal(store.getTask('A2').state, 'READY');
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});

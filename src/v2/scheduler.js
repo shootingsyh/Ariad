@@ -57,6 +57,26 @@ export function localHoldWasInterrupted(task) {
   return false;
 }
 
+// Ids of the tasks the execution graphs currently consider
+// runnable (READY with every prerequisite satisfied). Used by the
+// residency escape below: a batch member that is not runnable
+// cannot produce work inside its window. A graph failure degrades
+// to the empty set; the caller only uses this to release a window
+// that has nothing in flight, and state-only settlement still
+// applies on the next pass if the release was wrong.
+function runnableTaskIds(tasks) {
+  const ids = new Set();
+  try {
+    const states = new Map(tasks.map(task => [task.id, task.state]));
+    for (const { graph } of partitionExecutionGraphs(tasks, states)) {
+      for (const task of graph.tasks) {
+        if (graph.isRunnable(task)) ids.add(task.id);
+      }
+    }
+  } catch { /* degrade to state-only settlement */ }
+  return ids;
+}
+
 function topologicalOrder(tasks, externalStates = null) {
   const graph = buildExecutionGraph(tasks, externalStates);
   return graph.order.map(id => graph.byId.get(id));
@@ -105,7 +125,17 @@ export class V2Scheduler {
 
     if (residency?.service === 'media') {
       ops.writeHold?.({ windowId: residency.openedAt ?? null, mediaType: residency.mediaType ?? null });
-      const settled = residencyBatchSettled(allTasks, residency);
+      let settled = residencyBatchSettled(allTasks, residency);
+      if (!settled && !residencyBatchInFlight(allTasks, residency)) {
+        // Nothing in the batch is producing work. Re-check with
+        // runnability: a member that cannot run inside this window
+        // (unmet prerequisites - typically local work the window
+        // itself is gating) must not hold the window hostage.
+        const runnable = runnableTaskIds(allTasks);
+        settled = residencyBatchSettled(allTasks, residency, {
+          isRunnable: task => runnable.has(task.id),
+        });
+      }
       const budgetOut = residency.mediaType === 'video'
         && nowMs - (Date.parse(residency.openedAt ?? '') || nowMs) > config.videoBudgetMs
         && !residencyBatchInFlight(allTasks, residency);
