@@ -979,9 +979,22 @@ export class PiAgentSessionProvider {
     const checkTerminalResult = run => {
       const result = run.getTerminalResult?.() ?? null;
       if (result) return result;
-      const last = Array.isArray(run.session?.messages) ? run.session.messages.at(-1) : null;
-      if (last?.role === 'assistant' && last?.stopReason === 'error' && last?.errorMessage) {
-        throw new Error(`PI_PROVIDER_ERROR: ${last.errorMessage}`);
+      const messages = Array.isArray(run.session?.messages) ? run.session.messages : [];
+      // The provider error that ended the turn is not guaranteed to be the
+      // final in-memory message (a trailing tool/system entry can follow
+      // it), so judge by the most recent assistant message of the current
+      // turn -- everything after the latest user message. An error there
+      // means the model died mid-turn; surface it so quota exhaustion
+      // fails over to the fallback model instead of being misread as a
+      // missing result (batch-688 planner attempts died exactly this way).
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const m = messages[i];
+        if (m?.role === 'user') break;
+        if (m?.role !== 'assistant') continue;
+        if (m?.stopReason === 'error' && m?.errorMessage) {
+          throw new Error(`PI_PROVIDER_ERROR: ${m.errorMessage}`);
+        }
+        break;
       }
       throw new Error('ARIAD_ROLE_RESULT_MISSING: Pi session ended without terminal result tool');
     };

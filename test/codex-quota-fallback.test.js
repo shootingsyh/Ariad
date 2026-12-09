@@ -85,3 +85,36 @@ test('live ChatGPT Plus quota message starts a fresh Muse session',async()=>{
  const next=await execute({primaryError:null});
  assert.deepEqual(next.calls.map(x=>x.model),[codex]);
 });
+
+test('quota death still fails over when a trailing entry follows the error message',async()=>{
+ const calls=[];
+ const provider=new PiAgentSessionProvider({
+  createRunSession:async spec=>{
+   const active=spec.context.roleModelRef;
+   calls.push({model:active,attempt:spec.attemptId});
+   const session={messages:[],
+    async prompt(message){
+     this.messages.push({role:'user',content:message});
+     if(active===codex){
+      this.messages.push({role:'assistant',stopReason:'error',errorMessage:'Codex error: The usage limit has been reached'});
+      this.messages.push({role:'toolResult',content:'trailing entry after the error'});
+     }
+    },
+    dispose(){}
+   };
+   return {session,getTerminalResult:()=>(active===codex?null:{outcome:'PLANNED',summary:'Completed using '+active,keyPoints:[]})};
+  },
+ });
+ const handle=await provider.start({
+  projectId:'P',taskId:'TL2',role:'tech_lead',attemptId:'P:TL2:1',
+  sessionPolicy:'fresh',context:{role:'tech_lead',roleModelRef:codex,
+   roleModels:{tech_lead:codex},sessionKey:null},
+  prompt:'Plan the work',
+ });
+ await provider.runs.get(handle.externalId).promise;
+ const state=await provider.poll(handle);
+ await provider.close();
+ assert.equal(state.state,'COMPLETED');
+ assert.deepEqual(calls.map(c=>c.model),[codex,muse]);
+ assert.ok(state.keyPoints.some(x=>x.includes('ARIAD_MODEL_QUOTA_FALLBACK')));
+});
