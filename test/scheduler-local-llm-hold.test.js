@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQLiteV2Store } from '../src/v2/sqlite-store.js';
-import { V2Scheduler, activeLocalLlmHolder } from '../src/v2/scheduler.js';
+import { V2Scheduler, activeLocalLlmHolder, activeLocalLlmHolders, localLlmHolderIdsOf, LOCAL_LLM_CAPACITY } from '../src/v2/scheduler.js';
 import { V2Supervisor } from '../src/v2/supervisor.js';
 import { RoleRegistry } from '../src/v2/role-registry.js';
 import { ProviderRegistry } from '../src/v2/provider-registry.js';
@@ -44,7 +44,7 @@ function fixture() {
     async cancel() {},
   };
   const providers = new ProviderRegistry(); providers.register(provider);
-  const resources = new ResourcePool({ 'local-llm': 1 });
+  const resources = new ResourcePool({ 'local-llm': LOCAL_LLM_CAPACITY });
   return {
     dir, store, mk, starts, statuses,
     scheduler: new V2Scheduler({ store, roles, providers, resources }),
@@ -67,33 +67,58 @@ async function runStage(fx, id, role) {
   assert.equal(fx.store.getTask(id).state, 'RESULT_READY');
 }
 
-test('local-llm hold keeps one task atomic until DONE, then hands over', async () => {
+test('localLlmHolderIdsOf falls back to the legacy single holder', () => {
+  assert.deepEqual(localLlmHolderIdsOf({}), []);
+  assert.deepEqual(localLlmHolderIdsOf({ localLlmHolderTaskId: 'x' }), ['x']);
+  assert.deepEqual(localLlmHolderIdsOf({ localLlmHolderTaskIds: ['a', 'b', 'a'] }), ['a', 'b']);
+  assert.deepEqual(localLlmHolderIdsOf({ localLlmHolderTaskIds: [], localLlmHolderTaskId: 'x' }), ['x']);
+  const tasks = [{ id: 'a', state: 'WORKING' }, { id: 'b', state: 'DONE' }, { id: 'c', state: 'READY' }];
+  assert.deepEqual(activeLocalLlmHolders(tasks, { localLlmHolderTaskIds: ['a', 'b', 'c'] }).map(t => t.id), ['a', 'c']);
+});
+
+test('local-llm holds admit two pipelines at once; a third waits for a free slot', async () => {
   const fx = fixture();
   try {
-    fx.store.createTask(fx.mk('holder'));
-    await fx.scheduler.tick('p');
-    assert.deepEqual(fx.starts, ['holder:developer']);
-    assert.equal(fx.store.getProject('p').localLlmHolderTaskId, 'holder');
+    fx.store.createTask(fx.mk('a'));
+    fx.store.createTask(fx.mk('b'));
+    fx.store.createTask(fx.mk('c'));
+    const first = await fx.scheduler.tick('p');
+    assert.equal(first.started.length, 2);
+    assert.deepEqual(new Set(first.started), new Set(['a', 'b']));
+    assert.deepEqual(new Set(fx.store.getProject('p').localLlmHolderTaskIds), new Set(['a', 'b']));
+    assert.equal(fx.store.getTask('c').state, 'READY');
 
-    // An issue-queue task outranks the milestone tree in normal ordering;
-    // while the hold stands it must not interleave between stages.
-    fx.store.createTask(fx.mk('fix-rival', { queue: 'issue', input: { interfaceIds: ['iface'], milestoneId: 'A', queue: 'issue' } }));
-    await runStage(fx, 'holder', 'developer');
-    const started = await fx.scheduler.tick('p');
-    assert.deepEqual(started.started, ['holder']);
-    assert.equal(fx.store.getTask('holder').stage, 'test_engineer');
-    assert.equal(fx.store.getTask('fix-rival').state, 'READY');
+    // While both slots are held, c must not interleave between stages.
+    await runStage(fx, 'a', 'developer');
+    const second = await fx.scheduler.tick('p');
+    assert.ok(!second.started.includes('c'));
+    assert.equal(fx.store.getTask('c').state, 'READY');
 
     for (const role of ['test_engineer', 'tester', 'reviewer']) {
-      await runStage(fx, 'holder', role);
-      assert.equal(fx.store.getTask('fix-rival').state, 'READY', `rival must wait during holder ${role}`);
+      await runStage(fx, 'a', role);
+      assert.equal(fx.store.getTask('c').state, 'READY', `c must wait during a ${role}`);
     }
     await fx.scheduler.tick('p');
-    assert.equal(fx.store.getTask('holder').state, 'DONE');
-    // The handover happens in the same tick that settles the holder:
-    // the rival starts immediately and takes the hold.
-    assert.deepEqual(fx.starts.filter(x => x.startsWith('fix-rival')), ['fix-rival:developer']);
-    assert.equal(fx.store.getProject('p').localLlmHolderTaskId, 'fix-rival');
+    assert.equal(fx.store.getTask('a').state, 'DONE');
+    // The freed slot hands over in the same tick that settles a:
+    // c starts immediately and takes the hold.
+    assert.deepEqual(fx.starts.filter(x => x.startsWith('c:')), ['c:developer']);
+    assert.ok(fx.store.getProject('p').localLlmHolderTaskIds.includes('c'));
+  } finally { fx.store.close(); rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
+test('a legacy single hold counts toward capacity', async () => {
+  const fx = fixture();
+  try {
+    fx.store.createTask(fx.mk('a'));
+    const project = fx.store.getProject('p');
+    fx.store.updateProject('p', project.version, { localLlmHolderTaskId: 'a' });
+    fx.store.createTask(fx.mk('b'));
+    fx.store.createTask(fx.mk('c'));
+    const started = await fx.scheduler.tick('p');
+    assert.deepEqual(new Set(started.started), new Set(['a', 'b']));
+    assert.equal(fx.store.getTask('c').state, 'READY');
+    assert.deepEqual(new Set(fx.store.getProject('p').localLlmHolderTaskIds), new Set(['a', 'b']));
   } finally { fx.store.close(); rmSync(fx.dir, { recursive: true, force: true }); }
 });
 
@@ -132,8 +157,10 @@ test('an interrupted holder releases the local model and a rival can start', asy
 
     fx.store.createTask(fx.mk('rival', { queue: 'issue', input: { interfaceIds: ['iface'], milestoneId: 'A', queue: 'issue' } }));
     const started = await fx.scheduler.tick('p');
-    assert.deepEqual(started.started, ['rival']);
-    assert.equal(fx.store.getProject('p').localLlmHolderTaskId, 'rival');
+    // With two slots the rival starts first (issue queue outranks) and
+    // the interrupted holder retries alongside it in the second slot.
+    assert.deepEqual(started.started, ['rival', 'holder']);
+    assert.deepEqual(new Set(fx.store.getProject('p').localLlmHolderTaskIds), new Set(['rival', 'holder']));
   } finally { fx.store.close(); rmSync(fx.dir, { recursive: true, force: true }); }
 });
 

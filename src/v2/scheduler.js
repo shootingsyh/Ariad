@@ -11,22 +11,45 @@ import { applyTaskEvent } from './state-machine.js';
 import { developerTaskPolicyFailure, isApprovalGateTask } from './developer-task-policy.js';
 import { controlTaskPolicyFailure, isAdhocAnalysis, queueOfTask, scopeOfTask, TASK_KINDS } from './control-task-policy.js';
 
-// Task-pinned local model (2026-11-20): the capacity-1 'local-llm'
-// resource serves one task's whole pipeline at a time. A task that starts
-// an attempt on it holds it until the task finishes (DONE/SKIPPED/
-// OBSOLETE) or parks (NEEDS_HUMAN/SYSTEM_BLOCKED/BLOCKED); other tasks'
-// local stages are not dispatched in between, so a task runs developer ->
-// test_engineer -> tester -> reviewer without interleaving. Stages on
-// other resources (cloud roles) are unaffected and keep running in
-// parallel. The hold is one task id on the project record, re-validated
-// against the holder's live state on every tick, so a stale hold can
-// never wedge the queue.
+// Task-pinned local model (2026-11-20; capacity raised to 2 by owner,
+// 2026-12-09): the 'local-llm' resource serves up to LOCAL_LLM_CAPACITY
+// task pipelines at a time, matching the llama server's --parallel
+// slots. A task that starts an attempt on it holds a slot until the task
+// finishes (DONE/SKIPPED/OBSOLETE) or parks (NEEDS_HUMAN/SYSTEM_BLOCKED/
+// BLOCKED); while every slot is held, other tasks' local stages are not
+// dispatched, so a holding task runs developer -> test_engineer -> tester
+// -> reviewer without losing its slot in between. Stages on other
+// resources (cloud roles) are unaffected and keep running in parallel.
+// The holds are task ids on the project record, re-validated against the
+// holders' live state on every tick, so a stale hold can never wedge the
+// queue.
 export const LOCAL_LLM_RESOURCE = 'local-llm';
 const LOCAL_HOLD_ACTIVE_STATES = new Set(['READY', 'WORKING', 'RESULT_READY']);
 export function activeLocalLlmHolder(tasks, holderId) {
   if (!holderId) return null;
   const holder = tasks.find(task => task.id === holderId);
   return holder && LOCAL_HOLD_ACTIVE_STATES.has(holder.state) ? holder : null;
+}
+
+// Concurrent local pipelines, bounded by the llama server's slot count
+// (production runs --parallel 2). The ResourcePool carries the same
+// capacity for the per-attempt 'local-llm' claim; the two must agree.
+export const LOCAL_LLM_CAPACITY = 2;
+
+// Holder ids on the project record. Projects written before the
+// capacity-2 change carry a single localLlmHolderTaskId; it still counts
+// as one hold until the record is next written in the new shape.
+export function localLlmHolderIdsOf(project) {
+  const ids = project?.localLlmHolderTaskIds;
+  if (Array.isArray(ids) && ids.length) return [...new Set(ids.filter(id => typeof id === 'string' && id))];
+  return project?.localLlmHolderTaskId ? [project.localLlmHolderTaskId] : [];
+}
+
+// The subset of holders whose pipelines are still live this tick.
+export function activeLocalLlmHolders(tasks, project) {
+  return localLlmHolderIdsOf(project)
+    .map(id => tasks.find(task => task.id === id))
+    .filter(holder => holder && LOCAL_HOLD_ACTIVE_STATES.has(holder.state));
 }
 
 // Interruption ends a task's local pipeline: the run is gone, so the
@@ -38,8 +61,14 @@ export function activeLocalLlmHolder(tasks, holderId) {
 // hold when it is next STARTed (see the dispatch loop below).
 export function releaseLocalLlmHold(store, projectId, taskId) {
   const project = store.getProject?.(projectId);
-  if (!project || project.localLlmHolderTaskId !== taskId) return false;
-  store.updateProject?.(projectId, project.version, { localLlmHolderTaskId: null });
+  if (!project) return false;
+  const ids = localLlmHolderIdsOf(project);
+  if (!ids.includes(taskId)) return false;
+  const next = ids.filter(id => id !== taskId);
+  store.updateProject?.(projectId, project.version, {
+    localLlmHolderTaskIds: next,
+    localLlmHolderTaskId: next[0] ?? null,
+  });
   return true;
 }
 
@@ -236,7 +265,8 @@ export class V2Scheduler {
       }, { stage: 'test_engineer', execution: null });
     }
     const allTasks = this.store.listAllTasks(projectId);
-    let localHolder = adhocOnly ? null : activeLocalLlmHolder(allTasks, project.localLlmHolderTaskId);
+    let localHolders = adhocOnly ? [] : activeLocalLlmHolders(allTasks, project);
+    const localHolderIds = new Set(localHolders.map(holder => holder.id));
     // A human-approved PM review remains resumable after its planning request
     // has been marked PLANNED. It must finish the review gate before Delivery
     // may be considered, without reopening unrelated planning work.
@@ -284,7 +314,7 @@ export class V2Scheduler {
     // delivery pause still holds windows shut.
     let mediaResidency = null;
     if (this.residency && !adhocOnly && project.artPipeline?.enabled === true) {
-      mediaResidency = await this.#manageResidency(projectId, allTasks, localHolder, {
+      mediaResidency = await this.#manageResidency(projectId, allTasks, localHolders[0] ?? null, {
         mayOpen: !pauseDelivery && deliveryEnabled,
       });
     }
@@ -419,7 +449,8 @@ export class V2Scheduler {
       const requirements = spec.resources ?? [];
       // While a task holds the local model, no other task's local stage
       // may start; the holder's own stages and all cloud stages proceed.
-      if (!adhocOnly && localHolder && localHolder.id !== task.id && requirements.includes(LOCAL_LLM_RESOURCE)) continue;
+      if (!adhocOnly && requirements.includes(LOCAL_LLM_RESOURCE)
+        && !localHolderIds.has(task.id) && localHolders.length >= LOCAL_LLM_CAPACITY) continue;
       // Residency gate: a stage whose service is not resident waits.
       // Media work dispatches only inside its residency batch; local
       // work waits out a media residency. Cloud stages (no service
@@ -466,13 +497,20 @@ export class V2Scheduler {
         throw error;
       }
 
-      // A task's first local dispatch takes the hold for its pipeline.
-      if (!adhocOnly && !localHolder && requirements.includes(LOCAL_LLM_RESOURCE)) {
-        localHolder = task;
+      // A task's first local dispatch takes a hold for its pipeline
+      // while a slot is free; holders keep theirs across stages.
+      if (!adhocOnly && requirements.includes(LOCAL_LLM_RESOURCE)
+        && !localHolderIds.has(task.id) && localHolders.length < LOCAL_LLM_CAPACITY) {
+        localHolders = [...localHolders, task];
+        localHolderIds.add(task.id);
         try {
           const fresh = this.store.getProject(projectId);
-          if (fresh && fresh.localLlmHolderTaskId !== task.id) {
-            this.store.updateProject?.(projectId, fresh.version, { localLlmHolderTaskId: task.id });
+          if (fresh && !localLlmHolderIdsOf(fresh).includes(task.id)) {
+            const next = [...activeLocalLlmHolders(allTasks, fresh).map(holder => holder.id), task.id];
+            this.store.updateProject?.(projectId, fresh.version, {
+              localLlmHolderTaskIds: next,
+              localLlmHolderTaskId: next[0] ?? null,
+            });
           }
         } catch { /* a lost hold write degrades to per-attempt dispatch */ }
       }
@@ -528,7 +566,10 @@ export class V2Scheduler {
               : null,
           },
         ));
-        if (blocked && localHolder?.id === task.id) localHolder = null;
+        if (blocked && localHolderIds.has(task.id)) {
+          localHolders = localHolders.filter(holder => holder.id !== task.id);
+          localHolderIds.delete(task.id);
+        }
         this.resources.release(task.id);
       }
     }

@@ -7,7 +7,7 @@ import {
   diagnosisTaskView, systemIncidentFromHistory,
 } from './system-block-diagnosis.js';
 import { milestoneResultTransition } from './milestone-result-executor.js';
-import { localHoldWasInterrupted, releaseLocalLlmHold } from './scheduler.js';
+import { localHoldWasInterrupted, releaseLocalLlmHold, localLlmHolderIdsOf } from './scheduler.js';
 
 function submittedRoleToolResult(task, attemptId = task?.execution?.attemptId) {
   if (!attemptId) return null;
@@ -45,8 +45,7 @@ export class V2Supervisor {
     // (or predates the release): a READY holder whose latest attempt
     // verdict is SYSTEM_INTERRUPTION no longer owns the local model.
     const project = this.store.getProject(projectId);
-    const holderId = project?.localLlmHolderTaskId;
-    if (holderId) {
+    for (const holderId of localLlmHolderIdsOf(project)) {
       const holder = this.store.getTask(holderId);
       if (holder?.state === 'READY' && localHoldWasInterrupted(holder)) {
         releaseLocalLlmHold(this.store, projectId, holderId);
