@@ -336,7 +336,11 @@ export class StandaloneProjectRuntime {
       // task without the repairing role ever re-running (iterprobe
       // repair-1, 2026-10-31: two manual resumes, two identical
       // diagnoses, artifacts untouched). Route those back to the tech
-      // lead with a fresh gate-retry budget; the diagnosis stays in
+      // lead with fresh gate-retry and debugger-recovery budgets (the
+      // recovery count is per-incident like the gate retries: leaving it
+      // spent makes the in-flow debugger's next RETRY_WITH_GUIDANCE
+      // terminal instead of routing back to the tech lead, 2026-12-10
+      // batch-774-775); the diagnosis stays in
       // history as evidence, and if the repair fails again the ladder
       // re-engages on its own.
       const planningDebuggerBlock = task.taskKind === 'PLANNING'
@@ -345,7 +349,9 @@ export class StandaloneProjectRuntime {
       const recoveryPatch = { execution: null };
       if (planningDebuggerBlock) {
         recoveryPatch.stage = 'tech_lead';
-        recoveryPatch.input = { ...(task.input ?? {}), planGateRetries: 0 };
+        recoveryPatch.input = {
+          ...(task.input ?? {}), planGateRetries: 0, planDebuggerRecoveryCount: 0,
+        };
       }
       this.store.appendTaskHistory(task.id, task.version, {
         type: 'SYSTEM_RECOVERY',

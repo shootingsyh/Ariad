@@ -25,7 +25,7 @@ test('manual resume routes a diagnosed planning block back to the tech lead', (t
   seedBlockedTask(store, {
     id: 'repair-1', taskKind: 'PLANNING', stage: 'project_debugger', state: 'SYSTEM_BLOCKED',
     flowId: 'planner:P:b1',
-    input: { purpose: 'PLANNER_DECOMPOSE', planGateRetries: 2, previousGateFailure: { summary: 'two sibling imports' } },
+    input: { purpose: 'PLANNER_DECOMPOSE', planGateRetries: 2, planDebuggerRecoveryCount: 1, previousGateFailure: { summary: 'two sibling imports' } },
     history: [
       { type: 'PLAN_DEBUGGER_DIAGNOSIS', outcome: 'WRONG_IMPLEMENTATION_APPROACH', guidance: 'No one-file repair can pass.' },
     ],
@@ -48,6 +48,7 @@ test('manual resume routes a diagnosed planning block back to the tech lead', (t
   assert.equal(repair.state, 'READY');
   assert.equal(repair.stage, 'tech_lead');
   assert.equal(repair.input.planGateRetries, 0);
+  assert.equal(repair.input.planDebuggerRecoveryCount, 0);
   assert.equal(repair.input.previousGateFailure.summary, 'two sibling imports');
   assert.ok(repair.history.some(h => h.type === 'PLAN_DEBUGGER_DIAGNOSIS'));
   const recovery = repair.history.find(h => h.type === 'SYSTEM_RECOVERY');

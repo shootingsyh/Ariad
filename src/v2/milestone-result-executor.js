@@ -309,8 +309,20 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
       const blockedTaskId = task.input?.blockedTaskId ?? null;
       const blockedPlanning = blockedTaskId != null
         && task.input?.blockedTaskKind === TASK_KINDS.PLANNING;
+      // A planning task blocked at the project_debugger stage already
+      // received the in-flow debugger's terminal diagnosis on a payload
+      // the gate rejected; re-running the purpose home stage (for a
+      // VALIDATE purpose, the plan validator) only rechecks the unchanged
+      // payload and loops until the auto-carry budget exhausts
+      // (2026-12-10 batch-774-775 ISSUE_DISPOSITION_MISSING). The repair
+      // belongs to the payload's author, mirroring the in-flow debugger
+      // recovery route. A task blocked at its home stage (session death)
+      // still re-runs that stage.
       const blockedRouteStage = blockedPlanning && signal === 'REPAIRED'
-        ? plannerHomeStage(task.input?.blockedTaskPurpose) : route;
+        ? (task.input?.blockedTaskStage === 'project_debugger'
+          ? 'tech_lead'
+          : plannerHomeStage(task.input?.blockedTaskPurpose))
+        : route;
       const blockedPatch = !route ? null
         : blockedPlanning && signal !== 'REPAIRED'
           ? { state: 'NEEDS_HUMAN', execution: null }

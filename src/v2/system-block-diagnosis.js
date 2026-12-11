@@ -115,6 +115,7 @@ export function diagnosisTaskView(task) {
       blockedTaskId: task.id,
       blockedTaskKind: task.taskKind,
       blockedTaskPurpose: task.input?.purpose ?? null,
+      blockedTaskStage: task.stage ?? null,
       systemIncident: systemIncidentFromHistory(task),
     },
   };

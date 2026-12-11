@@ -84,6 +84,19 @@ test('debugger runtime diagnosis returns a blocked planning gate to its validato
   assert.equal(next.blockedRoute.history.route, 'plan_validator');
   assert.equal(next.blockedRoute.history.autoCarried, true);
 });
+test('debugger repair of a planning task blocked at the debugger stage routes to the tech lead, not the validator', () => {
+  const next = milestoneResultTransition(diagTask({
+    blockedTaskId: 'P-blocked', blockedTaskKind: 'PLANNING',
+    blockedTaskPurpose: 'PLANNER_FINAL_VALIDATE', blockedTaskStage: 'project_debugger',
+  }), {
+    outcome: 'SYSTEM_RUNTIME_FAILURE',
+    summary: 'Correction is misrouted to plan_validator; the payload author must add the missing disposition.',
+  });
+  assert.equal(next.state, 'DONE');
+  assert.deepEqual(next.blockedRoute.patch, { stage: 'tech_lead', state: 'READY', execution: null });
+  assert.equal(next.blockedRoute.history.route, 'tech_lead');
+  assert.equal(next.blockedRoute.history.autoCarried, true);
+});
 test('debugger diagnosis returns blocked planning tasks to their home stage', () => {
   const cases = [
     ['PLANNER_DECOMPOSE', 'tech_lead'],
