@@ -504,6 +504,14 @@ export class VersionedStore {
     const tasks = this.listSpecTasks(version);
     const contracts = this.listSpecContracts(version);
     const taskIds = new Set(tasks.map(t => t.id));
+    // Retirement-marked tasks (valid reason) are dropped at promote
+    // and can never execute again; the execution-oriented gates
+    // below exempt them, exactly as they exempt finished tasks. The
+    // retirement guards further down (reason required, no stranded
+    // live dependents) remain the protection.
+    const retiredIds = new Set(tasks
+      .filter(t => typeof t.retirement?.reason === 'string' && t.retirement.reason.trim())
+      .map(t => t.id));
     for (const t of tasks) this.#validateTaskSpec(t, errors);
     for (const t of tasks) {
       const ref = ariadStateDbRefInTask(t);
@@ -527,6 +535,7 @@ export class VersionedStore {
         if (!ex.embedded) execStates.set(ex.id, ex.data?.state ?? null);
       }
       for (const t of tasks) {
+        if (retiredIds.has(t.id)) continue;
         const state = execStates.get(t.id);
         if (state === 'DONE' || state === 'SKIPPED' || state === 'OBSOLETE') continue;
         if (typeof t.ux?.required !== 'boolean') {
@@ -541,7 +550,24 @@ export class VersionedStore {
     // their art fields keep the legacy meaning until they opt in.
     if (requireArtContracts) {
       const byId = new Map(tasks.map(t => [t.id, t]));
-      for (const t of tasks) this.#validateArtContract(t, byId, errors);
+      const execStates = new Map();
+      for (const ex of this.listExecTasks()) {
+        if (!ex.embedded) execStates.set(ex.id, ex.data?.state ?? null);
+      }
+      for (const t of tasks) {
+        // Finished and retirement-marked ART_TASKs cannot execute
+        // again, so their archival contract cannot block the draft -
+        // same exemption the UX gates above/below already grant. A
+        // retiring producer whose consumer was already replaced
+        // otherwise has no valid contract left to write: naming the
+        // removed consumer dangles, and wiring a live consumer to a
+        // retiring task strands it (2026-12-10, SRPG draft v732 froze
+        // at final-validate with no legal repair).
+        if (retiredIds.has(t.id)) continue;
+        const state = execStates.get(t.id);
+        if (state === 'DONE' || state === 'SKIPPED' || state === 'OBSOLETE') continue;
+        this.#validateArtContract(t, byId, errors);
+      }
     }
     // UX design conformance gate (owner rule, 2026-12-06): once a
     // project has an approved UX design outline (.ariad/docs/
@@ -557,6 +583,7 @@ export class VersionedStore {
       }
       for (const t of tasks) {
         if (t.taskKind !== 'ART_TASK') continue;
+        if (retiredIds.has(t.id)) continue;
         const state = execStates.get(t.id);
         if (state === 'DONE' || state === 'SKIPPED' || state === 'OBSOLETE') continue;
         const refs = [
@@ -569,6 +596,10 @@ export class VersionedStore {
       }
     }
     for (const t of tasks) {
+      // A retiring task's own edges die with it at promote; only live
+      // tasks' references must resolve (and the stranded-dependent
+      // guard below keeps live tasks off retired ones).
+      if (retiredIds.has(t.id)) continue;
       if (t.parentId != null && !taskIds.has(t.parentId)) errors.push(`task ${t.id}: parentId ${t.parentId} not in version ${version}`);
       for (const dep of t.dependsOn ?? []) {
         if (dep === t.id) errors.push(`task ${t.id}: dependsOn itself`);
@@ -581,13 +612,12 @@ export class VersionedStore {
     // work was retired), and no task that stays live may keep depending on
     // or sitting under a retired task - rewire it or co-retire it in the
     // same version, so retirement never silently strands a dependent.
-    const retiredIds = new Set();
     for (const t of tasks) {
       if (t.retirement == null) continue;
       const reason = typeof t.retirement === 'object' ? t.retirement.reason : null;
       if (typeof reason !== 'string' || !reason.trim()) {
         errors.push(`task ${t.id}: retirement must be an object with a non-empty reason string`);
-      } else retiredIds.add(t.id);
+      }
     }
     if (retiredIds.size) {
       for (const t of tasks) {
@@ -621,11 +651,11 @@ export class VersionedStore {
       if (mark.get(id) === 1) { errors.push(`dependency cycle: ${[...path, id].join(' -> ')}`); return; }
       if (mark.get(id) === 2) return;
       mark.set(id, 1);
-      for (const dep of byId.get(id)?.dependsOn ?? []) if (byId.has(dep)) visit(dep, [...path, id]);
-      for (const childId of childrenOf.get(id) ?? []) visit(childId, [...path, id]);
+      for (const dep of byId.get(id)?.dependsOn ?? []) if (byId.has(dep) && !retiredIds.has(dep)) visit(dep, [...path, id]);
+      for (const childId of childrenOf.get(id) ?? []) if (!retiredIds.has(childId)) visit(childId, [...path, id]);
       mark.set(id, 2);
     };
-    for (const t of tasks) visit(t.id, []);
+    for (const t of tasks) if (!retiredIds.has(t.id)) visit(t.id, []);
     // contract refs: exported interface ids across this version's contracts
     const exported = new Set();
     for (const c of contracts) {
@@ -634,6 +664,7 @@ export class VersionedStore {
       exported.add(c.id ?? c.nodeId);
     }
     for (const t of tasks) {
+      if (retiredIds.has(t.id)) continue;
       for (const iid of t.interfaceIds ?? []) {
         if (!exported.has(iid)) errors.push(`task ${t.id}: interfaceId ${iid} is not exported by any contract in version ${version}`);
       }
