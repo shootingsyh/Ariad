@@ -4,7 +4,7 @@ import { isNonretryableProviderFailure } from './nonretryable-provider-failure.j
 import { isTransientProviderFailure, transientRetryCooldownMs, transientWindowExpired } from './transient-provider-failure.js';
 import {
   autoCarryExhausted, diagnosisAttemptsExhausted, diagnosisDecidedAwaitingResume,
-  diagnosisTaskView, systemIncidentFromHistory,
+  diagnosisTaskView, systemIncidentFromHistory, DIAGNOSIS_SESSION_ATTEMPT_LIMIT,
 } from './system-block-diagnosis.js';
 import { milestoneResultTransition } from './milestone-result-executor.js';
 import { localHoldWasInterrupted, releaseLocalLlmHold, localLlmHolderIdsOf } from './scheduler.js';
@@ -269,11 +269,40 @@ export class V2Supervisor {
     for (const task of blocked) {
       if (!isDiagnosisEligible(task)) continue;
       if (diagnosisDecidedAwaitingResume(task)) continue;
-      if (autoCarryExhausted(task)) continue;
-      if (diagnosisAttemptsExhausted(task)) continue;
+      if (autoCarryExhausted(task) || diagnosisAttemptsExhausted(task)) {
+        // The supervisor can no longer move this block on its own:
+        // hand it to the operator gate instead of freezing silently
+        // (2026-12-10: diagnosis sessions died on a poisoned debugger
+        // session, the attempt budget ran out, and the project sat
+        // frozen for ~18h with no signal). Same gate an
+        // operator-required verdict opens; the decision plus the
+        // operator resume perform the recovery and reset the budgets.
+        this.#openDiagnosisExhaustionGate(task, autoCarryExhausted(task));
+        return;
+      }
       await this.#startDiagnosisRun(projectId, task, incidents);
       return;
     }
+  }
+
+  #openDiagnosisExhaustionGate(task, autoCarry) {
+    const failures = (task.history ?? [])
+      .filter(entry => entry?.type === 'SYSTEM_DIAGNOSIS_ATTEMPT')
+      .slice(-DIAGNOSIS_SESSION_ATTEMPT_LIMIT)
+      .map(entry => entry.failure ?? 'unknown failure');
+    const current = this.store.getTask(task.id);
+    this.store.appendTaskHistory(task.id, current.version, {
+      type: 'SYSTEM_DIAGNOSIS', role: 'project_debugger', blockedTaskId: task.id,
+      diagnosis: autoCarry ? 'DEBUGGER_AUTO_CARRY_EXHAUSTED' : 'DIAGNOSIS_SESSIONS_EXHAUSTED',
+      summary: autoCarry
+        ? 'The debugger auto-carried its runtime-failure verdict the maximum number of times and the task blocked again; automatic recovery is exhausted.'
+        : `Diagnosis sessions died without a verdict ${DIAGNOSIS_SESSION_ATTEMPT_LIMIT} times in a row; automatic diagnosis is exhausted.`,
+      evidence: failures,
+      affectedComponent: null,
+      guidance: 'Repair the runtime/model cause the failures point at, then decide this gate and resume the project; the resume resets the diagnosis budgets.',
+      questions: ['Review the diagnosis-session failures, repair the runtime/model policy as appropriate, then explicitly resume the project.'],
+      at: new Date().toISOString(),
+    }, { ...current, diagnosisRun: null });
   }
 
   async #startDiagnosisRun(projectId, task, incidents) {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -641,6 +641,49 @@ export function ensureLocalPiModelsConfig(path, roleModels) {
   return true;
 }
 
+// Hard bound for persistent sessions (2026-12-10). Pre-run compaction
+// (below) is the soft bound, but compaction is itself a provider
+// call: when it fails (quota) the transcript keeps growing, and once
+// it passes the provider's summarization input limit compaction can
+// never succeed again - every later run dies on the context window
+// and the role is permanently poisoned (project_debugger reached
+// 28MB this way and froze SRPG planning for ~18h). Rotation is the
+// provider-independent escape hatch: archive the oversized
+// transcript and start the role fresh. Continuity is lost, but the
+// task history a run needs is re-supplied in its prompt. The cap is
+// overridable via ARIAD_SESSION_MAX_BYTES for operations.
+export const SESSION_MAX_BYTES = 8 * 1024 * 1024;
+
+export function sessionMaxBytes(env = process.env) {
+  const parsed = Number(env?.ARIAD_SESSION_MAX_BYTES);
+  if (Number.isFinite(parsed) && parsed >= 1024 * 1024) return parsed;
+  return SESSION_MAX_BYTES;
+}
+
+export function rotateOversizedPersistentSession(sessionDir, { maxBytes = sessionMaxBytes() } = {}) {
+  let files;
+  try {
+    files = readdirSync(sessionDir)
+      .filter(file => file.endsWith('.jsonl'))
+      .map(file => {
+        const path = join(sessionDir, file);
+        const stat = statSync(path);
+        return { path, size: stat.size, mtimeMs: stat.mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  } catch { return false; }
+  // continueRecent resumes the newest transcript; only its size can
+  // poison the next run. When it is oversized, archive every
+  // transcript in the dir so the role starts clean instead of
+  // resuming an older slice of the same history.
+  if (!files.length || files[0].size <= maxBytes) return false;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  try {
+    for (const entry of files) renameSync(entry.path, `${entry.path}.archived-${stamp}`);
+  } catch { return false; }
+  return true;
+}
+
 export function piSessionManagerForSpec(spec, paths, workspace) {
   const persistent = spec.sessionPolicy === 'persistent';
   const identity = persistent
@@ -661,6 +704,9 @@ export function piSessionManagerForSpec(spec, paths, workspace) {
     sessionKey: persistent ? identity : null,
   }, null, 2) + '\n', 'utf8');
 
+  if (persistent && rotateOversizedPersistentSession(sessionDir)) {
+    console.warn(`[pi-session] ${spec.role} persistent session rotated (project=${spec.projectId ?? '?'} task=${spec.taskId ?? '?'}): transcript exceeded ${sessionMaxBytes()} bytes, archived and starting fresh`);
+  }
   return persistent
     ? SessionManager.continueRecent(workspace, sessionDir)
     : SessionManager.create(workspace, sessionDir);

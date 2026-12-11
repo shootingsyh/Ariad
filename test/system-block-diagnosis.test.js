@@ -257,7 +257,7 @@ test('a planning task verdict routes it back to its planning stage', async () =>
   assert.equal(task.stage, 'tech_lead');
 });
 
-test('sessions that die without a verdict are retried, then the supervisor stops', async () => {
+test('sessions that die without a verdict are retried, then handed to the operator gate', async () => {
   const store = makeStore([blockedTask('t1')]);
   const { supervisor, calls } = makeSupervisor(store, {
     poll: async () => ({ state: 'LOST', failure: 'session gone' }),
@@ -268,9 +268,29 @@ test('sessions that die without a verdict are retried, then the supervisor stops
   assert.equal(task.state, 'SYSTEM_BLOCKED');
   assert.equal(task.diagnosisRun, null);
   assert.equal(task.history.filter(e => e.type === 'SYSTEM_DIAGNOSIS_ATTEMPT').length, 3);
-  // With no live session and the attempt budget spent, the block stays
-  // a task-level problem: the project does not fail over it.
-  assert.equal(deriveProjectExecutionState({ tasks: store.listAllTasks('p') }), 'IDLE');
+  // Budget spent: the block is handed to the operator gate (exactly
+  // once, however many audits follow) instead of freezing silently;
+  // the project waits at NEEDS_HUMAN for the decision + resume.
+  const gates = task.history.filter(e => e.type === 'SYSTEM_DIAGNOSIS');
+  assert.equal(gates.length, 1);
+  assert.equal(gates[0].diagnosis, 'DIAGNOSIS_SESSIONS_EXHAUSTED');
+  assert.ok(Array.isArray(gates[0].questions) && gates[0].questions.length > 0);
+  assert.equal(deriveProjectExecutionState({ tasks: store.listAllTasks('p') }), 'NEEDS_HUMAN');
+});
+
+test('auto-carry exhaustion also hands the block to the operator gate', async () => {
+  const route = { type: 'DEBUGGER_ROUTE', autoCarried: true };
+  const exhausted = blockedTask('t1', { history: [interruption(), route, route, interruption()] });
+  const store = makeStore([exhausted]);
+  const { supervisor, calls } = makeSupervisor(store);
+  await supervisor.audit('p');
+  await supervisor.audit('p');
+  assert.equal(calls.length, 0);
+  const task = store.getTask('t1');
+  const gates = task.history.filter(e => e.type === 'SYSTEM_DIAGNOSIS');
+  assert.equal(gates.length, 1);
+  assert.equal(gates[0].diagnosis, 'DEBUGGER_AUTO_CARRY_EXHAUSTED');
+  assert.equal(deriveProjectExecutionState({ tasks: store.listAllTasks('p') }), 'NEEDS_HUMAN');
 });
 
 test('a provider-terminal verdict rides on the poll status itself', async () => {

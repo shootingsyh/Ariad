@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { maybeCompactPersistentSessionBeforeRun, maybeCompactPmSessionBeforeRun, sessionCompactRatio, pmSessionCompactRatio, SESSION_COMPACT_RATIO, PM_SESSION_COMPACT_RATIO } from '../src/runtime/pi-agent-session-provider.js';
+import { maybeCompactPersistentSessionBeforeRun, maybeCompactPmSessionBeforeRun, sessionCompactRatio, pmSessionCompactRatio, SESSION_COMPACT_RATIO, PM_SESSION_COMPACT_RATIO, rotateOversizedPersistentSession, sessionMaxBytes, SESSION_MAX_BYTES } from '../src/runtime/pi-agent-session-provider.js';
 const maybeCompactPmSessionBeforeRunUnderTest = maybeCompactPersistentSessionBeforeRun;
 
 function fakeSession({ tokens, contextWindow = 1000, compactError = null } = {}) {
@@ -97,4 +100,69 @@ test('custom ratio option is honoured', async () => {
   const session = fakeSession({ tokens: 600 });
   assert.equal(await maybeCompactPmSessionBeforeRun(session, pmSpec, { ratio: 0.5 }), true);
   assert.equal(session.state.compactCalls, 1);
+});
+
+// Persistent-session hard bound (2026-12-10): compaction is a provider
+// call and can fail permanently once the transcript outgrows the
+// summarization input limit; rotation archives the oversized
+// transcript so the role starts fresh instead of dying every run.
+
+function sessionDirWith(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'ariad-session-rotate-'));
+  for (const { name, bytes, mtime } of files) {
+    const path = join(dir, name);
+    writeFileSync(path, 'x'.repeat(bytes));
+    utimesSync(path, mtime, mtime);
+  }
+  return dir;
+}
+
+test('oversized newest transcript rotates: every transcript archived', () => {
+  const dir = sessionDirWith([
+    { name: 'old.jsonl', bytes: 100, mtime: new Date('2026-01-01T00:00:00Z') },
+    { name: 'new.jsonl', bytes: 5000, mtime: new Date('2026-01-02T00:00:00Z') },
+  ]);
+  try {
+    assert.equal(rotateOversizedPersistentSession(dir, { maxBytes: 1000 }), true);
+    const names = readdirSync(dir).sort();
+    assert.equal(names.length, 2);
+    assert.ok(names.every(name => name.includes('.archived-') && !name.endsWith('.jsonl')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('transcript under the cap does not rotate', () => {
+  const dir = sessionDirWith([
+    { name: 'new.jsonl', bytes: 500, mtime: new Date('2026-01-02T00:00:00Z') },
+  ]);
+  try {
+    assert.equal(rotateOversizedPersistentSession(dir, { maxBytes: 1000 }), false);
+    assert.deepEqual(readdirSync(dir), ['new.jsonl']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('only the newest transcript decides: a huge older file does not rotate a fresh session', () => {
+  const dir = sessionDirWith([
+    { name: 'old.jsonl', bytes: 5000, mtime: new Date('2026-01-01T00:00:00Z') },
+    { name: 'new.jsonl', bytes: 100, mtime: new Date('2026-01-02T00:00:00Z') },
+  ]);
+  try {
+    assert.equal(rotateOversizedPersistentSession(dir, { maxBytes: 1000 }), false);
+    assert.deepEqual(readdirSync(dir).sort(), ['new.jsonl', 'old.jsonl']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('missing or empty session dir does not rotate or throw', () => {
+  assert.equal(rotateOversizedPersistentSession(join(tmpdir(), 'ariad-no-such-dir-xyz'), { maxBytes: 1000 }), false);
+  const dir = sessionDirWith([]);
+  try {
+    assert.equal(rotateOversizedPersistentSession(dir, { maxBytes: 1000 }), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('sessionMaxBytes honours ARIAD_SESSION_MAX_BYTES and falls back to the default cap', () => {
+  assert.equal(SESSION_MAX_BYTES, 8 * 1024 * 1024);
+  assert.equal(sessionMaxBytes({}), SESSION_MAX_BYTES);
+  assert.equal(sessionMaxBytes({ ARIAD_SESSION_MAX_BYTES: String(16 * 1024 * 1024) }), 16 * 1024 * 1024);
+  assert.equal(sessionMaxBytes({ ARIAD_SESSION_MAX_BYTES: '10' }), SESSION_MAX_BYTES);
+  assert.equal(sessionMaxBytes({ ARIAD_SESSION_MAX_BYTES: 'abc' }), SESSION_MAX_BYTES);
 });
