@@ -146,6 +146,7 @@ export function runAutomatedRegression({ workspace, artifactRoot, task, timeoutM
   for (const rel of discovery.tests) {
     const started = Date.now();
     let ok = false;
+    let exitCode = null;
     let output = '';
     let failure = null;
     const isolatedDataHome = mkdtempSync(join(tmpdir(), 'ariad-ci-userdata-'));
@@ -161,15 +162,26 @@ export function runAutomatedRegression({ workspace, artifactRoot, task, timeoutM
         env: { ...process.env, XDG_DATA_HOME: isolatedDataHome },
       });
       ok = true;
+      exitCode = 0;
     } catch (error) {
       output = `${error?.stdout?.toString?.() ?? ''}\n${error?.stderr?.toString?.() ?? ''}`;
-      failure = error?.code === 'ETIMEDOUT' ? 'TIMEOUT' : (error?.message ?? String(error));
+      exitCode = typeof error?.status === 'number' ? error.status : null;
+      failure = exitCode === 2 ? null
+        : error?.code === 'ETIMEDOUT' ? 'TIMEOUT' : (error?.message ?? String(error));
     } finally {
       rmSync(isolatedDataHome, { recursive: true, force: true });
     }
+    // Env-gated tests signal a missing prerequisite by exiting 2 with an
+    // explicit ENV marker (repo-wide convention), or by exiting 0 with a
+    // *_SKIP (ENV) marker line. Neither is a pass or a failure: record SKIP
+    // so env-skips stop surfacing as regression FAILs (and stop being
+    // indistinguishable from real passes).
+    const envSkip = exitCode === 2
+      || (ok && /(?:^|\n)[^\n]*\b[A-Z0-9_]*_SKIP \(ENV\)/.test(output));
     results.push({
       test: rel,
-      status: ok ? 'PASS' : 'FAIL',
+      status: envSkip ? 'SKIP' : ok ? 'PASS' : 'FAIL',
+      exitCode,
       durationMs: Date.now() - started,
       outputTail: tail(output),
       ...(failure ? { failure } : {}),
@@ -190,10 +202,12 @@ export function runAutomatedRegression({ workspace, artifactRoot, task, timeoutM
       discovered: discovery.tests.length,
       passed: results.filter(item => item.status === 'PASS').length,
       failed: results.filter(item => item.status === 'FAIL').length,
+      skipped: results.filter(item => item.status === 'SKIP').length,
       coverageGaps: discovery.coverageGaps.length,
       status: results.some(item => item.status === 'FAIL') ? 'FAIL'
         : discovery.tests.length === 0 ? 'NO_LOCAL_CI_TESTS'
-          : 'PASS',
+          : results.some(item => item.status === 'PASS') ? 'PASS'
+            : 'SKIP',
     },
   };
 

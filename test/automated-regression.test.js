@@ -124,3 +124,51 @@ test('runner persists two-level CI report', () => {
     process.env.PATH = priorPath;
   }
 });
+
+test('runner records env-skips as SKIP, not PASS or FAIL', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ariad-regression-skip-'));
+  const artifacts = join(root, '.ariad', 'artifacts');
+  initRepo(root);
+  mkdirSync(join(root, 'scripts', 'policies', '__tests__'), { recursive: true });
+  mkdirSync(join(root, 'bin'), { recursive: true });
+  writeFileSync(join(root, 'scripts', 'policies', 'retreat_policy.gd'), 'extends RefCounted\n');
+  for (const name of ['pass__test.gd', 'skip2__test.gd', 'skip0__test.gd', 'fail__test.gd']) {
+    writeFileSync(join(root, 'scripts', 'policies', '__tests__', name), '# fixture\n');
+  }
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'base'], { cwd: root });
+  writeFileSync(join(root, 'scripts', 'policies', 'retreat_policy.gd'), 'extends RefCounted\n# changed\n');
+  writeFileSync(join(root, 'bin', 'godot'), [
+    '#!/bin/sh',
+    'case "$*" in',
+    '  *skip2*) echo "THING_ENV missing prerequisite"; exit 2 ;;',
+    '  *skip0*) echo "THING_SKIP (ENV) missing prerequisite"; exit 0 ;;',
+    '  *fail*) echo "boom"; exit 1 ;;',
+    '  *) echo "ok"; exit 0 ;;',
+    'esac',
+    '',
+  ].join('\n'), { mode: 0o755 });
+
+  const priorPath = process.env.PATH;
+  process.env.PATH = `${join(root, 'bin')}:${priorPath}`;
+  try {
+    const report = runAutomatedRegression({
+      workspace: root,
+      artifactRoot: artifacts,
+      task: { id: 'skip-task', verification: [] },
+      timeoutMs: 5000,
+    });
+    const byTest = Object.fromEntries(report.tests.map(item => [item.test.split('/').pop(), item]));
+    assert.equal(byTest['pass__test.gd'].status, 'PASS');
+    assert.equal(byTest['skip2__test.gd'].status, 'SKIP');
+    assert.equal(byTest['skip2__test.gd'].exitCode, 2);
+    assert.equal(byTest['skip0__test.gd'].status, 'SKIP');
+    assert.equal(byTest['fail__test.gd'].status, 'FAIL');
+    assert.equal(report.summary.passed, 1);
+    assert.equal(report.summary.failed, 1);
+    assert.equal(report.summary.skipped, 2);
+    assert.equal(report.summary.status, 'FAIL');
+  } finally {
+    process.env.PATH = priorPath;
+  }
+});
