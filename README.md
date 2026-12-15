@@ -223,3 +223,9 @@ recorded in the control task history, not applied to the Delivery Graph.
 The read-only requirement currently uses the TL prompt rather than sandboxed
 tool permissions, so use an isolated workspace when strict filesystem
 read-only enforcement is necessary.
+
+## License
+
+Copyright 2026 Yonghong Shi
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for details.
