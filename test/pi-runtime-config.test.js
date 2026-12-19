@@ -253,6 +253,18 @@ test('Ariad generates local muse-inference provider configuration from role mode
   assert.equal(config.providers.llamacpp, undefined);
 });
 
+test('Ariad generates Meta provider entries for models Pi catalog lacks', () => {
+  const config = buildAriadPiModelsConfig({
+    artist: 'meta/muse-ember-1.1',
+    developer: 'museinference/glimmer_1_5',
+  });
+  assert.equal(config.providers.meta.baseUrl, 'https://api.meta.ai/v1');
+  assert.equal(config.providers.meta.api, 'openai-responses');
+  assert.deepEqual(config.providers.meta.models.map(model => model.id), ['muse-ember-1.1']);
+  assert.equal(config.providers.meta.models[0].cost.input, 0.07);
+  assert.equal(config.providers.meta.models[0].thinkingLevelMap.medium, 'medium');
+});
+
 test('Pi ModelRuntime contains Codex and Meta providers and consumes Ariad local config', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ariad-pi-models-'));
   try {
@@ -459,8 +471,10 @@ test('concurrent remote-role setup preserves local llama.cpp models', () => {
   try {
     assert.equal(ensureLocalPiModelsConfig(file, { developer: 'llamacpp/qwen3.8-27b' }), true);
     const previous = fs.readFileSync(file, 'utf8');
-    assert.equal(ensureLocalPiModelsConfig(file, { artist: 'meta/muse-spark-1.2-contributor' }), false);
-    assert.equal(fs.readFileSync(file, 'utf8'), previous, 'Muse run must not overwrite llama config');
+    assert.equal(ensureLocalPiModelsConfig(file, { artist: 'meta/muse-ember-1.1' }), true);
+    const afterMeta = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual(afterMeta.providers.llamacpp, JSON.parse(previous).providers.llamacpp, 'Muse run must not overwrite llama config');
+    assert.deepEqual(afterMeta.providers.meta.models.map(x => x.id), ['muse-ember-1.1']);
     assert.equal(ensureLocalPiModelsConfig(file, { tester: 'llamacpp/other-local-model' }), true);
     const ids = JSON.parse(fs.readFileSync(file, 'utf8')).providers.llamacpp.models.map(x => x.id);
     assert.deepEqual(ids, ['qwen3.8-27b', 'other-local-model']);

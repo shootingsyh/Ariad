@@ -230,8 +230,42 @@ export function buildAriadPiModelsConfig(roleModels = {}, {
       })),
     };
   }
+  // Pi's bundled Meta catalog lags Meta's model releases (it has no
+  // muse-ember-1.1), and getModel() returns undefined for uncatalogued
+  // ids, which Ariad surfaces as MODEL_PROVIDER_UNAVAILABLE. Generate
+  // entries for Meta models the role bindings reference so a newly
+  // released Meta model is usable without waiting for a Pi update.
+  const metaModels = [...new Set(
+    Object.values(roleModels)
+      .map(value => String(value ?? '').trim())
+      .filter(value => value.startsWith('meta/'))
+      .map(value => value.slice('meta/'.length))
+      .filter(Boolean),
+  )].sort();
+  if (metaModels.length) {
+    providers.meta = {
+      baseUrl: 'https://api.meta.ai/v1',
+      api: 'openai-responses',
+      models: metaModels.map(id => ({
+        id,
+        name: id,
+        reasoning: true,
+        thinkingLevelMap: { minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+        input: ['text', 'image'],
+        cost: META_MODEL_COSTS[id] ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 1048576,
+        maxTokens: 131072,
+      })),
+    };
+  }
   return { providers };
 }
+
+// Per-million-token list prices for Meta models Ariad generates entries
+// for; unknown ids report zero cost rather than a guessed price.
+const META_MODEL_COSTS = Object.freeze({
+  'muse-ember-1.1': { input: 0.07, output: 0.35, cacheRead: 0.002, cacheWrite: 0 },
+});
 
 export function ariadPiAuthPath() {
   // Follow Pi's agent dir like every other config path does: a relocated
