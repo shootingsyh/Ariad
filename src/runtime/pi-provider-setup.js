@@ -31,6 +31,10 @@ export function setupPiProviders({ authPath = ariadPiAuthPath() } = {}) {
       ready: true,
       source: 'no-auth-required',
     },
+    museinference: {
+      ready: true,
+      source: 'no-auth-required',
+    },
   };
 
   return {

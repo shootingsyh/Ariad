@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { RoleRegistry } from '../v2/role-registry.js';
 import { ProviderRegistry } from '../v2/provider-registry.js';
 import { ResourcePool, ScopedResourcePool } from '../v2/resource-pool.js';
-import { LOCAL_LLM_CAPACITY, releaseLocalLlmHold, V2Scheduler } from '../v2/scheduler.js';
+import { localLlmCapacity, releaseLocalLlmHold, V2Scheduler } from '../v2/scheduler.js';
 import { V2Supervisor } from '../v2/supervisor.js';
 import { FunctionProvider } from '../v2/function-provider.js';
 import { createDefaultV2Roles } from '../v2/default-roles.js';
@@ -46,7 +46,7 @@ export class StandaloneProjectRuntime {
     project,
     provider,
     resolveRoleModel,
-    sharedResources = new ResourcePool({ 'local-llm': LOCAL_LLM_CAPACITY, 'local-media': 1 }),
+    sharedResources = new ResourcePool({ 'local-llm': localLlmCapacity(), 'local-media': 1 }),
     sourceControl = null,
     executionCapabilities = [],
     executionProvenance = {},

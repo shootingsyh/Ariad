@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 
 import { ResourcePool } from '../v2/resource-pool.js';
-import { LOCAL_LLM_CAPACITY } from '../v2/scheduler.js';
+import { localLlmCapacity } from '../v2/scheduler.js';
 import { ReconcileTrigger } from '../v2/reconcile-trigger.js';
 import { SQLiteReconcileSignal } from '../v2/sqlite-reconcile-signal.js';
 import { FileReconcileWake } from '../v2/file-reconcile-wake.js';
@@ -28,7 +28,7 @@ export class AriadService {
     manager,
     provider,
     logger = null,
-    sharedResources = new ResourcePool({ 'local-llm': LOCAL_LLM_CAPACITY, 'local-media': 1 }),
+    sharedResources = new ResourcePool({ 'local-llm': localLlmCapacity(), 'local-media': 1 }),
     reconcileWakePath = null,
     safetyIntervalMs = 10 * 60 * 1000,
     onProjectEvent = null,

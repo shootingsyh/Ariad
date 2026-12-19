@@ -35,7 +35,11 @@ const REVIEWER_MUTATING_TOOLS = new Set(['edit', 'write', 'ariad_memory_write'])
 const REQUIREMENTS_AUTHOR_PURPOSES = new Set(['REQUIREMENTS_AUTHORING', 'LOCAL_REPLAN_REQUIREMENTS']);
 export const ARIAD_DELIVERY_SYSTEM_PROMPT = 'You are an Ariad execution agent. The canonical task artifact in the user message is authoritative. Follow the active role protocol, obey runtime tool policy, use tools as needed, and finish by calling ariad_role_result exactly once. Your file writes are confined to this project workspace: never edit Ariad itself or other projects - report such defects instead of fixing them. Never open or modify the Ariad state databases (.ariad/*.db) or the human-approval ledger (.ariad/docs/approvals.json) through any tool or command: approvals are recorded only by the operator CLI, and task and plan data are changed only by the Tech Lead through the planning tools, so if a task appears to require a state-database change, escalate with ariad_report_issue instead of doing it yourself.';
 
-const DEFAULT_CODEX_QUOTA_FALLBACK = 'meta/muse-ember-1.1';
+// Codex quota failover lands on the local Glimmer service at xhigh
+// reasoning: planning roles are the ones that fall back, and they get
+// the local model's deepest setting. Ordinary sessions run medium.
+const DEFAULT_CODEX_QUOTA_FALLBACK = 'museinference/glimmer_1_5';
+const CODEX_QUOTA_FALLBACK_THINKING_LEVEL = 'xhigh';
 
 /** Only a confirmed account usage/quota exhaustion triggers provider failover. */
 export function isCodexQuotaExhaustion(error) {
@@ -54,6 +58,7 @@ function codexQuotaFallbackSpec(spec) {
     attemptId: String(spec.attemptId ?? spec.taskId) + ':quota-fallback',
     context: {
       ...spec.context,
+      thinkingLevel: CODEX_QUOTA_FALLBACK_THINKING_LEVEL,
       roleModelRef: alternate,
       roleModels: { ...(spec.context?.roleModels ?? {}), [spec.role]: alternate },
       sessionKey: null,
@@ -603,8 +608,8 @@ export function deliveryToolPolicy(role, toolName, context = {}) {
  * Remote-provider runs must never erase local llama.cpp definitions. */
 export function ensureLocalPiModelsConfig(path, roleModels) {
   const generated = buildAriadPiModelsConfig(roleModels);
-  const local = generated.providers?.llamacpp;
-  if (!local) return false;
+  const generatedProviders = Object.entries(generated.providers ?? {});
+  if (generatedProviders.length === 0) return false;
   let current = { providers: {} };
   if (existsSync(path)) current = JSON.parse(readFileSync(path, 'utf8'));
   // The user's global Pi configuration (maintained by the config UI /
@@ -622,16 +627,14 @@ export function ensureLocalPiModelsConfig(path, roleModels) {
       };
     }
   }
-  const prior = current.providers?.llamacpp;
-  const models = new Map((prior?.models ?? []).map(model => [model.id, model]));
-  for (const model of local.models) models.set(model.id, model);
-  const next = {
-    ...current,
-    providers: {
-      ...(current.providers ?? {}),
-      llamacpp: { ...prior, ...local, models: [...models.values()] },
-    },
-  };
+  const providers = { ...(current.providers ?? {}) };
+  for (const [provider, local] of generatedProviders) {
+    const prior = providers[provider];
+    const models = new Map((prior?.models ?? []).map(model => [model.id, model]));
+    for (const model of local.models) models.set(model.id, model);
+    providers[provider] = { ...prior, ...local, models: [...models.values()] };
+  }
+  const next = { ...current, providers };
   const content = JSON.stringify(next, null, 2) + '\n';
   if (existsSync(path) && readFileSync(path, 'utf8') === content) return false;
   mkdirSync(dirname(path), { recursive: true });
@@ -944,6 +947,7 @@ export async function createDefaultPiRunSession(spec) {
     resourceLoader: loader,
     settingsManager,
     sessionManager,
+    thinkingLevel: spec.context?.thinkingLevel ?? 'medium',
     // With MCP servers registered for this role, the session cannot use the
     // SDK's exact-name allowlist: MCP tool names only exist once the server
     // connects, and the allowlist would filter them out of the tool registry

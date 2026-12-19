@@ -36,6 +36,14 @@ export function activeLocalLlmHolder(tasks, holderId) {
 // capacity for the per-attempt 'local-llm' claim; the two must agree.
 export const LOCAL_LLM_CAPACITY = 2;
 
+// Effective local-llm concurrency: the serving stack decides (llama.cpp
+// dual slot = 2, muse-inference --concurrency 4 = 4). The daemon maps
+// its localLlmCapacity config key onto this env var at startup.
+export function localLlmCapacity() {
+  const configured = Number(process.env.ARIAD_LOCAL_LLM_CAPACITY);
+  return Number.isInteger(configured) && configured >= 1 ? configured : LOCAL_LLM_CAPACITY;
+}
+
 // Holder ids on the project record. Projects written before the
 // capacity-2 change carry a single localLlmHolderTaskId; it still counts
 // as one hold until the record is next written in the new shape.
@@ -450,7 +458,7 @@ export class V2Scheduler {
       // While a task holds the local model, no other task's local stage
       // may start; the holder's own stages and all cloud stages proceed.
       if (!adhocOnly && requirements.includes(LOCAL_LLM_RESOURCE)
-        && !localHolderIds.has(task.id) && localHolders.length >= LOCAL_LLM_CAPACITY) continue;
+        && !localHolderIds.has(task.id) && localHolders.length >= localLlmCapacity()) continue;
       // Residency gate: a stage whose service is not resident waits.
       // Media work dispatches only inside its residency batch; local
       // work waits out a media residency. Cloud stages (no service
@@ -500,7 +508,7 @@ export class V2Scheduler {
       // A task's first local dispatch takes a hold for its pipeline
       // while a slot is free; holders keep theirs across stages.
       if (!adhocOnly && requirements.includes(LOCAL_LLM_RESOURCE)
-        && !localHolderIds.has(task.id) && localHolders.length < LOCAL_LLM_CAPACITY) {
+        && !localHolderIds.has(task.id) && localHolders.length < localLlmCapacity()) {
         localHolders = [...localHolders, task];
         localHolderIds.add(task.id);
         try {

@@ -908,7 +908,7 @@ export function createDefaultV2Roles({
       provider: providerId,
       completionProtocol,
       resources: [
-        ...(modelRef.startsWith('llamacpp/') ? ['local-llm'] : []),
+        ...((modelRef.startsWith('llamacpp/') || modelRef.startsWith('museinference/')) ? ['local-llm'] : []),
         // An ART_TASK's artist stage produces through the local media
         // stack (ComfyUI / audio bridges): it requires the media
         // service resident on the GPU (service-residency.js). The

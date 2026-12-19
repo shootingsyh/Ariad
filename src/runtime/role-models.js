@@ -37,8 +37,8 @@ export function normalizeRoleModels(value = {}) {
     if (!model || !model.includes('/')) {
       throw new Error(`role model for ${role} must be an explicit provider/model ref`);
     }
-    if (CLOUD_ONLY_MODEL_ROLES.includes(role) && model.startsWith('llamacpp/')) {
-      throw new Error(`role model for ${role} must not be a local (llamacpp) model: ${role} is pinned to a cloud model because it runs while the local model service is stopped`);
+    if (CLOUD_ONLY_MODEL_ROLES.includes(role) && (model.startsWith('llamacpp/') || model.startsWith('museinference/'))) {
+      throw new Error(`role model for ${role} must not be a local (llamacpp/museinference) model: ${role} is pinned to a cloud model because it runs while the local model service is stopped`);
     }
     result[role] = model;
   }

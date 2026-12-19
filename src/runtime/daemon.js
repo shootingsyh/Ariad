@@ -180,8 +180,12 @@ export async function serveAriad(root) {
   if (existsSync(paths.config)) {
     try { daemonConfig = JSON.parse(readFileSync(paths.config, 'utf8')); } catch { daemonConfig = {}; }
   }
-  if (!process.env.ARIAD_LLAMACPP_BASE_URL && typeof daemonConfig.localModelBaseUrl === 'string') {
-    process.env.ARIAD_LLAMACPP_BASE_URL = daemonConfig.localModelBaseUrl;
+  if (typeof daemonConfig.localModelBaseUrl === 'string') {
+    if (!process.env.ARIAD_LLAMACPP_BASE_URL) process.env.ARIAD_LLAMACPP_BASE_URL = daemonConfig.localModelBaseUrl;
+    if (!process.env.ARIAD_MUSEINFERENCE_BASE_URL) process.env.ARIAD_MUSEINFERENCE_BASE_URL = daemonConfig.localModelBaseUrl;
+  }
+  if (!process.env.ARIAD_LOCAL_LLM_CAPACITY && Number.isInteger(daemonConfig.localLlmCapacity)) {
+    process.env.ARIAD_LOCAL_LLM_CAPACITY = String(daemonConfig.localLlmCapacity);
   }
   // When a systemd user service is configured for the local model
   // endpoint (daemon config key localModelService, set via

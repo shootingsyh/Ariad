@@ -44,10 +44,10 @@ export function resolveAriadPiModelRef(modelRef) {
       auth: 'META_API_KEY-or-pi-auth',
     };
   }
-  if (provider === 'llamacpp') {
+  if (provider === 'llamacpp' || provider === 'museinference') {
     return {
       ariadRef: value,
-      provider: 'llamacpp',
+      provider,
       model,
       auth: 'none',
     };
@@ -164,42 +164,73 @@ export function piToolsForRole(_role) {
   return [...ARIAD_PI_DEFAULT_TOOLS];
 }
 
+// Local OpenAI-compatible model services Ariad can generate Pi provider
+// definitions for. llamacpp serves Qwen-class GGUF models; museinference
+// is Meta's muse-inference server (Muse Glimmer). Both are GPU-resident
+// local services: roles bound to either claim the scheduler's local-llm
+// resource and stop for media windows.
+export const ARIAD_LOCAL_MODEL_PROVIDERS = Object.freeze(['llamacpp', 'museinference']);
+
+export function isLocalModelRef(modelRef) {
+  const value = String(modelRef ?? '').trim();
+  return ARIAD_LOCAL_MODEL_PROVIDERS.some(provider => value.startsWith(provider + '/'));
+}
+
+function localProviderDefinition(provider, { llamaCppBaseUrl, museInferenceBaseUrl }) {
+  if (provider === 'museinference') {
+    return {
+      baseUrl: museInferenceBaseUrl,
+      // muse-inference accepts reasoning_effort low/medium/high/xhigh
+      // natively, so Pi thinking levels pass through unmapped (minimal
+      // rounds up to low).
+      thinkingLevelMap: { minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+      // Matches `muse-inference serve --context 262144`.
+      contextWindow: 262144,
+    };
+  }
+  return {
+    baseUrl: llamaCppBaseUrl,
+    // llama.cpp chat templates validate reasoning_effort strictly:
+    // the Qwen4 template accepts only low/high/xhigh and rejects
+    // Pi's default 'medium' with a 400. Map every Pi thinking level
+    // onto the supported set (medium rounds up to high).
+    thinkingLevelMap: { minimal: 'low', low: 'low', medium: 'high', high: 'high', xhigh: 'xhigh' },
+    contextWindow: 131072,
+  };
+}
+
 export function buildAriadPiModelsConfig(roleModels = {}, {
   llamaCppBaseUrl = process.env.ARIAD_LLAMACPP_BASE_URL || 'http://127.0.0.1:18080/v1',
+  museInferenceBaseUrl = process.env.ARIAD_MUSEINFERENCE_BASE_URL || 'http://127.0.0.1:8000/v1',
 } = {}) {
-  const localModels = [...new Set(
-    Object.values(roleModels)
-      .map(value => String(value ?? '').trim())
-      .filter(value => value.startsWith('llamacpp/'))
-      .map(value => value.slice('llamacpp/'.length))
-      .filter(Boolean),
-  )].sort();
-
-  if (localModels.length === 0) return { providers: {} };
-
-  return {
-    providers: {
-      llamacpp: {
-        baseUrl: llamaCppBaseUrl,
-        api: 'openai-completions',
+  const providers = {};
+  for (const provider of ARIAD_LOCAL_MODEL_PROVIDERS) {
+    const localModels = [...new Set(
+      Object.values(roleModels)
+        .map(value => String(value ?? '').trim())
+        .filter(value => value.startsWith(provider + '/'))
+        .map(value => value.slice(provider.length + 1))
+        .filter(Boolean),
+    )].sort();
+    if (localModels.length === 0) continue;
+    const definition = localProviderDefinition(provider, { llamaCppBaseUrl, museInferenceBaseUrl });
+    providers[provider] = {
+      baseUrl: definition.baseUrl,
+      api: 'openai-completions',
         apiKey: 'not-needed',
-        models: localModels.map(id => ({
-          id,
-          name: id,
-          reasoning: true,
-          // llama.cpp chat templates validate reasoning_effort strictly:
-          // the Qwen4 template accepts only low/high/xhigh and rejects
-          // Pi's default 'medium' with a 400. Map every Pi thinking level
-          // onto the supported set (medium rounds up to high).
-          thinkingLevelMap: { minimal: 'low', low: 'low', medium: 'high', high: 'high', xhigh: 'xhigh' },
-          input: ['text', 'image'],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 131072,
-          maxTokens: 16384,
-        })),
-      },
-    },
-  };
+      models: localModels.map(id => ({
+        id,
+        name: id,
+        reasoning: true,
+        thinkingLevelMap: definition.thinkingLevelMap,
+        input: ['text', 'image'],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: definition.contextWindow,
+        maxTokens: 16384,
+      })),
+    };
+  }
+  return { providers };
 }
 
 export function ariadPiAuthPath() {
@@ -285,6 +316,6 @@ export const ARIAD_PI_SPECIAL_NEEDS = Object.freeze({
   cancellation: 'AgentSession.abort',
   terminalStructuredResult: 'custom ToolDefinition result with terminate=true',
   hostedProviders: ['openai', 'openai-codex', 'meta'],
-  localProvider: 'generated llamacpp OpenAI-compatible provider',
+  localProvider: 'generated llamacpp/museinference OpenAI-compatible providers',
   providerFallback: false,
 });

@@ -230,6 +230,29 @@ test('Ariad generates local llama.cpp provider configuration from role models', 
   );
 });
 
+test('Ariad generates local muse-inference provider configuration from role models', () => {
+  const config = buildAriadPiModelsConfig({
+    developer: 'museinference/glimmer_1_5',
+    tester: 'museinference/glimmer_1_5',
+    artist: 'meta/muse-ember-1.1',
+  }, { museInferenceBaseUrl: 'http://127.0.0.1:8000/v1' });
+
+  assert.equal(config.providers.museinference.baseUrl, 'http://127.0.0.1:8000/v1');
+  assert.equal(config.providers.museinference.api, 'openai-completions');
+  assert.deepEqual(config.providers.museinference.models[0].input, ['text', 'image']);
+  assert.deepEqual(
+    config.providers.museinference.models[0].thinkingLevelMap,
+    { minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+    'muse-inference accepts medium natively; Pi levels pass through unmapped',
+  );
+  assert.equal(config.providers.museinference.models[0].contextWindow, 262144);
+  assert.deepEqual(
+    config.providers.museinference.models.map(model => model.id),
+    ['glimmer_1_5'],
+  );
+  assert.equal(config.providers.llamacpp, undefined);
+});
+
 test('Pi ModelRuntime contains Codex and Meta providers and consumes Ariad local config', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ariad-pi-models-'));
   try {

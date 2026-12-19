@@ -248,7 +248,7 @@ test('art_reviewer model binding is cloud-pinned and required only when the pipe
   assert.equal(normalizeRoleModels({ art_reviewer: 'meta/muse-spark-1.3-contributor' }).art_reviewer, 'meta/muse-spark-1.3-contributor');
   assert.throws(
     () => normalizeRoleModels({ art_reviewer: 'llamacpp/qwen3.8-27b' }),
-    /must not be a local \(llamacpp\) model/,
+    /must not be a local \(llamacpp\/museinference\) model/,
   );
   assert.ok(!requiredModelRoles({}).includes('art_reviewer'));
   assert.ok(requiredModelRoles({ artPipelineEnabled: true }).includes('art_reviewer'));

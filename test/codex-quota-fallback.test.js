@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { PiAgentSessionProvider, isCodexQuotaExhaustion } from '../src/runtime/pi-agent-session-provider.js';
 
 const codex='openai-codex/gpt-5.6-sol';
-const muse='meta/muse-ember-1.1';
+const muse='museinference/glimmer_1_5';
 async function execute({primaryError, roleModelRef=codex, fallbackError=null}) {
   const calls=[];
   let disposed=0;
   const provider=new PiAgentSessionProvider({
     createRunSession:async spec=>{
       const active=spec.context.roleModelRef;
-      calls.push({model:active,policy:spec.sessionPolicy,attempt:spec.attemptId});
+      calls.push({model:active,policy:spec.sessionPolicy,attempt:spec.attemptId,thinking:spec.context.thinkingLevel??null});
       const session={messages:[],
         async prompt(message){
           this.messages.push({role:'user',content:message});
@@ -42,9 +42,9 @@ test('Codex account quota fails over to a fresh Muse session for this attempt',a
  // No in-place transplant: a SECOND session is created from the fallback
  // spec (fresh policy, suffixed attempt), and the abandoned primary
  // session is disposed as well as the fallback one.
- assert.deepEqual(r.calls,[{model:codex,policy:'persistent',attempt:'P:TL:1'},{model:muse,policy:'fresh',attempt:'P:TL:1:quota-fallback'}]);
+ assert.deepEqual(r.calls,[{model:codex,policy:'persistent',attempt:'P:TL:1',thinking:null},{model:muse,policy:'fresh',attempt:'P:TL:1:quota-fallback',thinking:'xhigh'}]);
  assert.equal(r.state.state,'COMPLETED');
- assert.match(r.state.summary,/meta\/muse/);
+ assert.match(r.state.summary,/museinference\/glimmer/);
  assert.ok(r.state.keyPoints.some(x=>x.includes('ARIAD_MODEL_QUOTA_FALLBACK')));
  assert.ok(r.state.keyPoints.some(x=>x.includes('fresh session')));
  assert.equal(r.disposed,2);
@@ -62,7 +62,7 @@ test('Muse fallback failures remain failures; do not claim success',async()=>{
  const r=await execute({primaryError:'usage limit has been reached',fallbackError:'Muse auth denied'});
  assert.equal(r.state.state,'FAILED');
  assert.match(r.state.failure,/Muse auth denied/);
- assert.deepEqual(r.calls,[{model:codex,policy:'persistent',attempt:'P:TL:1'},{model:muse,policy:'fresh',attempt:'P:TL:1:quota-fallback'}]);
+ assert.deepEqual(r.calls,[{model:codex,policy:'persistent',attempt:'P:TL:1',thinking:null},{model:muse,policy:'fresh',attempt:'P:TL:1:quota-fallback',thinking:'xhigh'}]);
 });
 test('other providers are never forced through Codex fallback',async()=>{
  const r=await execute({roleModelRef:muse,primaryError:null});
@@ -81,7 +81,7 @@ test('live ChatGPT Plus quota message starts a fresh Muse session',async()=>{
  const r=await execute({primaryError:message});
  assert.equal(r.state.state,'COMPLETED');
  assert.equal(r.disposed,2);
- assert.deepEqual(r.calls,[{model:codex,policy:'persistent',attempt:'P:TL:1'},{model:muse,policy:'fresh',attempt:'P:TL:1:quota-fallback'}]);
+ assert.deepEqual(r.calls,[{model:codex,policy:'persistent',attempt:'P:TL:1',thinking:null},{model:muse,policy:'fresh',attempt:'P:TL:1:quota-fallback',thinking:'xhigh'}]);
  const next=await execute({primaryError:null});
  assert.deepEqual(next.calls.map(x=>x.model),[codex]);
 });

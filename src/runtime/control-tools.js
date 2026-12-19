@@ -23,7 +23,7 @@ export class AriadControlTools {
     const project = name ? this.manager.status(name) : null;
     return {
       requiredRoles: ARIAD_MODEL_ROLES,
-      providerNamespaces: [...ARIAD_PI_SPECIAL_NEEDS.hostedProviders, 'llamacpp'],
+      providerNamespaces: [...ARIAD_PI_SPECIAL_NEEDS.hostedProviders, 'llamacpp', 'museinference'],
       modelRefFormat: 'provider/model',
       roleModels: project?.roleModels ?? null,
       missingRoles: project
