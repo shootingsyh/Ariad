@@ -268,7 +268,19 @@ export class V2Supervisor {
     if (blocked.some(task => openDiagnosisGate(task))) return;
     for (const task of blocked) {
       if (!isDiagnosisEligible(task)) continue;
-      if (diagnosisDecidedAwaitingResume(task)) continue;
+      if (diagnosisDecidedAwaitingResume(task)) {
+        // Decided before decide learned to recover in-step (or by an
+        // older build): the operator already repaired the cause and
+        // decided, so recover now instead of waiting for a manual
+        // resume that may never come.
+        const current = this.store.getTask(task.id);
+        this.store.appendTaskHistory(task.id, current.version, {
+          type: 'SYSTEM_RECOVERY', role: current.stage,
+          reason: 'HUMAN_DECISION', recoveredToStage: current.stage,
+          at: new Date().toISOString(),
+        }, applyTaskEvent(current, 'RECOVER', { execution: null, diagnosisRun: null }));
+        continue;
+      }
       if (autoCarryExhausted(task) || diagnosisAttemptsExhausted(task)) {
         // The supervisor can no longer move this block on its own:
         // hand it to the operator gate instead of freezing silently

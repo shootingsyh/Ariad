@@ -341,6 +341,38 @@ test('stop cancels in-flight role and requeues task without consuming attempt', 
   }
 });
 
+test('decision on a diagnosis gate recovers the blocked task in-step', async () => {
+  const { root, manager, project } = createMockProject('ariad-mock-gate-');
+  const seed = new SQLiteV2Store(project.stateDb);
+  const business = seed.getTask('T-mock');
+  seed.updateTask(business.id, business.version, {
+    state: 'SYSTEM_BLOCKED',
+    execution: null,
+    history: [...(business.history ?? []), {
+      type: 'SYSTEM_DIAGNOSIS', role: 'project_debugger', blockedTaskId: 'T-mock',
+      diagnosis: 'MODEL_CAPABILITY_MISMATCH', summary: 'provider unavailable',
+      at: new Date().toISOString(),
+    }],
+  });
+  seed.close();
+  manager.setDesiredState(project.id, 'RUNNING');
+  manager.setExecutionState(project.id, 'NEEDS_HUMAN');
+  const provider = new PydanticV2Provider(new PydanticRuntimeClient());
+  const service = new AriadService({ manager, provider, safetyIntervalMs: 60_000 });
+  try {
+    const decision = await service.submitDecision(project.id, 'Cause repaired; retry.');
+    assert.equal(decision.result.taskState, 'READY');
+    const store = new SQLiteV2Store(project.stateDb);
+    const blocked = store.getTask('T-mock');
+    store.close();
+    assert.equal(blocked.state, 'READY');
+    assert.equal(blocked.history.at(-1).type, 'HUMAN_DECISION');
+  } finally {
+    await service.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('system NEEDS_HUMAN decision closes debugger gate and resume recovers blocked task', async () => {
   const { root, manager, project } = createMockProject('ariad-mock-human-');
   const seed = new SQLiteV2Store(project.stateDb);

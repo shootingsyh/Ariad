@@ -407,15 +407,17 @@ export class StandaloneProjectRuntime {
       || (task.stage === 'project_debugger' && Boolean(task.input?.blockedTaskId));
     if (!gateTask && systemDiagnosis) {
       // The gate lives on the blocked task itself (supervisor-managed
-      // diagnosis): record the decision in its history and leave the
-      // task SYSTEM_BLOCKED - the operator resume that follows performs
-      // the recovery (SYSTEM_RECOVERY), as it did when the gate was a
-      // separate diagnostic task.
+      // diagnosis): the operator's decision means the blamed cause is
+      // repaired, so record it and recover the task to READY in the
+      // same step. Leaving it SYSTEM_BLOCKED for a follow-up manual
+      // resume stranded decided tasks indefinitely (2026-12-19: two
+      // artist tasks decided after the Ember catalog fix never
+      // re-dispatched).
       const updated = this.store.appendTaskHistory(task.id, task.version, {
         type: 'HUMAN_DECISION',
         decision,
         at: new Date().toISOString(),
-      }, { ...task, execution: null });
+      }, applyTaskEvent(task, 'RECOVER', { execution: null, diagnosisRun: null }));
       return {
         taskId: updated.id,
         decision,
