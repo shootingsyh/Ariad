@@ -12,7 +12,7 @@ import { SQLiteV2Store } from '../src/v2/sqlite-store.js';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test('fresh NEW project start enqueues INITIAL_PLAN once without creating delivery tasks or opening PM gate', async () => {
+test('fresh NEW project start enqueues REQUIREMENTS_AUTHORING once (requirements before features) without delivery tasks', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ariad-bootstrap-start-'));
   const manager = new AriadProjectManager({ projectsRoot: root });
   const project = manager.create('fresh-project', {
@@ -29,7 +29,7 @@ test('fresh NEW project start enqueues INITIAL_PLAN once without creating delive
     const store = service.runtimeFor(manager.status(project.id)).store;
     const requests = store.listPlanningRequests(project.id);
     assert.equal(requests.length, 1);
-    assert.equal(requests[0].request.purpose, 'INITIAL_PLAN');
+    assert.equal(requests[0].request.purpose, 'REQUIREMENTS_AUTHORING');
     assert.equal(requests[0].request.instruction, project.goal);
     assert.equal(store.getProject(project.id).deliveryEnabled, false);
     assert.deepEqual(store.listTasksByScope(project.id, 'delivery'), []);
@@ -113,7 +113,7 @@ test('AriadService owns reconcile and pause/resume without OpenClaw', async () =
   }
 });
 
-test('iterated DB-first project start enqueues version planning even in TAKEOVER mode', async () => {
+test('iterated DB-first project start enqueues requirements authoring even in TAKEOVER mode', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ariad-iter-start-'));
   const manager = new AriadProjectManager({ projectsRoot: root });
   const project = manager.create('iterated-project', {
@@ -132,7 +132,7 @@ test('iterated DB-first project start enqueues version planning even in TAKEOVER
     await service.ensureRunning(project.id);
     const requests = store.listPlanningRequests(project.id);
     assert.equal(requests.length, 1);
-    assert.equal(requests[0].request.purpose, 'INITIAL_PLAN');
+    assert.equal(requests[0].request.purpose, 'REQUIREMENTS_AUTHORING');
     assert.equal(requests[0].context.iteration, true);
   } finally {
     await service.stop();

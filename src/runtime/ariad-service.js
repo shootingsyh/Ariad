@@ -8,7 +8,7 @@ import { FileReconcileWake } from '../v2/file-reconcile-wake.js';
 import { SQLiteV2Store } from '../v2/sqlite-store.js';
 import { VersionedTaskStore } from '../v2/versioned-task-store.js';
 import { VersionedStore } from '../v2/versioned-store.js';
-import { docsRegimeAdopted, requirementsStatus } from '../v2/project-docs.js';
+import { requirementsStatus } from '../v2/project-docs.js';
 import { isAdhocAnalysis, openDiagnosisGate } from '../v2/control-task-policy.js';
 import { requireCompleteRoleModels, requiredModelRoles } from './role-models.js';
 import { MemoryCurator } from './memory-curator.js';
@@ -233,12 +233,16 @@ export class AriadService {
         let prod = null;
         try { prod = versioned.getProdVersion(); } finally { versioned.close(); }
         if (!prod) {
-          // Requirements first (design 2026-10-31): when the project
-          // has adopted the docs regime but its requirements document
-          // is not human-approved, the iteration starts with the PM
-          // authoring stage; decomposition is enqueued only after
-          // that stage completes against the approved document.
-          if (docsRegimeAdopted(project.workspace) && !requirementsStatus(project.workspace).approved) {
+          // Requirements first (design 2026-10-31; owner model
+          // 2026-12-19: feature docs are generated FROM requirements):
+          // when the requirements document is not human-approved, the
+          // iteration starts with the PM authoring stage;
+          // decomposition is enqueued only after that stage completes
+          // against the approved document. This must not require the
+          // docs regime to be adopted already - a brand-new project
+          // has no docs yet, and letting the feature pass create them
+          // first deadlocks decompose at the requirements gate.
+          if (!requirementsStatus(project.workspace).approved) {
             store.enqueuePlanningRequest({
               id: `requirements:${project.id}`,
               projectId: project.id,
