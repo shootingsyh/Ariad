@@ -511,7 +511,7 @@ export class V2Scheduler {
             externalId: null,
             attemptId,
             idempotencyKey,
-            role: task.stage,
+            role: stage,
             completionProtocol: spec.completionProtocol ?? 'provider_terminal',
             protocolVersion: spec.completionProtocol === 'role_result_tool' ? 'role-result-v2' : 'provider-terminal-v1',
             projectVersion: project.activeVersion ?? project.projectVersion ?? 0,
@@ -552,7 +552,7 @@ export class V2Scheduler {
           ...spec,
           projectId,
           taskId: task.id,
-          role: task.stage,
+          role: stage,
           taskKind: task.taskKind,
           scope: scopeOfTask(task),
           flowId: task.flowId ?? null,
@@ -582,7 +582,7 @@ export class V2Scheduler {
           : isNonretryableProviderFailure(failure) || systemFailureCount(current) >= 2;
         this.store.appendTaskHistory(task.id, current.version, {
           type: 'SYSTEM_INTERRUPTION',
-          role: task.stage,
+          role: stage,
           failure,
           consumeAttempt: !transient,
           ...(transient ? { transient: true } : {}),
