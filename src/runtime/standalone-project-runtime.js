@@ -486,9 +486,9 @@ export class StandaloneProjectRuntime {
   // Complete a parked external execution with operator-produced
   // artifacts. Records the same ROLE_RESULT the supervisor writes for
   // a provider-terminal completion - same shape, same history, same
-  // result-executor routing to the next stage (art_reviewer for an
-  // ART_TASK) - so submission is not acceptance and no parallel
-  // protocol exists.
+  // result-executor routing - which for an operatorSubmit ART_TASK
+  // accepts the work directly (DONE, no art_reviewer; owner rule
+  // 2026-12-19) - so no parallel protocol exists.
   externalSubmit(taskId, { summary = '', artifacts = [] } = {}) {
     const task = this.store.getTask(taskId);
     if (!task || task.projectId !== this.projectId) throw new Error(`unknown task: ${taskId}`);

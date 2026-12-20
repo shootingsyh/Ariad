@@ -14,6 +14,7 @@ import { RoleRegistry } from '../src/v2/role-registry.js';
 import { ProviderRegistry } from '../src/v2/provider-registry.js';
 import { ResourcePool } from '../src/v2/resource-pool.js';
 import { StandaloneProjectRuntime } from '../src/runtime/standalone-project-runtime.js';
+import { milestoneResultTransition } from '../src/v2/milestone-result-executor.js';
 
 const CONTRACT = {
   mediaType: 'image',
@@ -130,11 +131,13 @@ test('external art dispatches flat, parks, submits, and routes to art_reviewer',
     assert.equal(result.result.operatorSubmit, true);
     assert.equal(result.result.submittedBy, 'external/mumu');
 
-    // Result executor routes to art_reviewer for normal adjudication.
+    // Owner rule 2026-12-19: operator-submitted external art is
+    // accepted directly - DONE, no art_reviewer adjudication.
     await runtime.scheduler.tick('P');
     task = runtime.store.getTask('A1');
-    assert.equal(task.stage, 'art_reviewer');
-    assert.ok(['READY', 'WORKING'].includes(task.state));
+    assert.equal(task.state, 'DONE');
+    assert.equal(task.stage, 'artist');
+    assert.ok(task.history.some(h => h.type === 'EXTERNAL_OPERATOR_ACCEPTED'));
     queue = runtime.externalQueue().queue;
     assert.deepEqual(queue, []);
   } finally {
@@ -183,4 +186,15 @@ test('external artist never opens a media residency window', async () => {
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('non-operator artist PASS still routes to art_reviewer', () => {
+  const task = { id: 'A1', taskKind: 'ART_TASK', stage: 'artist', history: [] };
+  const next = milestoneResultTransition(task, { outcome: 'PASS', result: {} });
+  assert.equal(next.stage, 'art_reviewer');
+  assert.equal(next.state, 'READY');
+  const trusted = milestoneResultTransition(task, {
+    outcome: 'PASS', result: { operatorSubmit: true, submittedBy: 'external/mumu' },
+  });
+  assert.equal(trusted.state, 'DONE');
 });

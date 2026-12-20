@@ -158,6 +158,23 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
       // Only ART_TASKs route their artist stage through this executor;
       // on ordinary tasks the artist stage keeps its role transition.
       if (kind !== TASK_KINDS.ART_TASK) return null;
+      // Owner rule (2026-12-19): art produced by the operator through
+      // the external provider (external-submit, operatorSubmit) is
+      // trusted as-is and skips art_reviewer adjudication. Only the
+      // operatorSubmit marker takes this route - an artist bound to a
+      // model provider never sets it, so its PASS still goes to
+      // ART_REVIEW exactly as before.
+      if (outcome === 'PASS' && result?.result?.operatorSubmit === true) {
+        return {
+          state: 'DONE',
+          transitionHistory: {
+            type: 'EXTERNAL_OPERATOR_ACCEPTED', role: 'artist',
+            summary: 'Operator-submitted external art accepted without art_reviewer adjudication (owner rule 2026-12-19).',
+            submittedBy: result.result.submittedBy ?? null,
+            at: new Date().toISOString(),
+          },
+        };
+      }
       signal = outcome === 'PASS' ? 'PASS' : 'ESCALATE';
       break;
     }
