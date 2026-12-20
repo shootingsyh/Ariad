@@ -143,6 +143,8 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
       break;
     }
     case 'developer':
+    case 'test_engineer': // legacy stage, dispatched as developer
+    case 'tester':
       signal = outcome === 'PASS' ? 'PASS'
         : outcome === 'NOT_PASS' && consecutiveRoleFailures(task, 'developer') < 3 ? 'RETRY' : 'ESCALATE';
       break;

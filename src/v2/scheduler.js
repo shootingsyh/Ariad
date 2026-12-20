@@ -468,7 +468,13 @@ export class V2Scheduler {
         throw new Error(`${policyFailure}: refusing to dispatch developer task ${task.id}`);
       }
 
-      const role = this.roles.get(task.stage);
+      // Legacy stages removed 2026-12-19 (test_engineer/tester merged
+      // into developer): dispatch those tasks as developer instead of
+      // crashing the whole project tick on unknown role.
+      const stage = (task.stage === 'test_engineer' || task.stage === 'tester')
+        ? 'developer' : task.stage;
+      let role;
+      try { role = this.roles.get(stage); } catch { continue; }
       const spec = role.prepare({ project, task });
       if (!spec?.provider) throw new Error(`role ${task.stage} produced no provider`);
       const requirements = spec.resources ?? [];
