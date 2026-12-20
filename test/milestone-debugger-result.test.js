@@ -74,20 +74,20 @@ const diagTask = (input = {}) => ({
 const planningDiag = (purpose) => diagTask({
   blockedTaskId: 'P-blocked', blockedTaskKind: 'PLANNING', blockedTaskPurpose: purpose,
 });
-test('debugger runtime diagnosis returns a blocked planning gate to its validator stage', () => {
-  const next = milestoneResultTransition(planningDiag('PLANNER_FINAL_VALIDATE'), {
-    outcome: 'SYSTEM_RUNTIME_FAILURE', summary: 'Validator misread the accounting; fixed in the new build.',
+test('debugger runtime diagnosis returns a blocked TL planning record to the tech lead', () => {
+  const next = milestoneResultTransition(planningDiag('TL_PLANNING'), {
+    outcome: 'SYSTEM_RUNTIME_FAILURE', summary: 'Gate misread the accounting; fixed in the new build.',
   });
   assert.equal(next.state, 'DONE');
   assert.equal(next.blockedRoute.taskId, 'P-blocked');
-  assert.deepEqual(next.blockedRoute.patch, { stage: 'plan_validator', state: 'READY', execution: null });
-  assert.equal(next.blockedRoute.history.route, 'plan_validator');
+  assert.deepEqual(next.blockedRoute.patch, { stage: 'tech_lead', state: 'READY', execution: null });
+  assert.equal(next.blockedRoute.history.route, 'tech_lead');
   assert.equal(next.blockedRoute.history.autoCarried, true);
 });
 test('debugger repair of a planning task blocked at the debugger stage routes to the tech lead, not the validator', () => {
   const next = milestoneResultTransition(diagTask({
     blockedTaskId: 'P-blocked', blockedTaskKind: 'PLANNING',
-    blockedTaskPurpose: 'PLANNER_FINAL_VALIDATE', blockedTaskStage: 'project_debugger',
+    blockedTaskPurpose: 'TL_PLANNING', blockedTaskStage: 'project_debugger',
   }), {
     outcome: 'SYSTEM_RUNTIME_FAILURE',
     summary: 'Correction is misrouted to plan_validator; the payload author must add the missing disposition.',
@@ -99,9 +99,9 @@ test('debugger repair of a planning task blocked at the debugger stage routes to
 });
 test('debugger diagnosis returns blocked planning tasks to their home stage', () => {
   const cases = [
-    ['PLANNER_DECOMPOSE', 'tech_lead'],
-    ['PLANNER_REPAIR', 'tech_lead'],
-    ['PLANNER_VALIDATE', 'plan_validator'],
+    ['TL_PLANNING', 'tech_lead'],
+    ['LOCAL_REPLAN_REQUIREMENTS', 'pm'],
+    ['REQUIREMENTS_AUTHORING', 'pm'],
     ['PLANNER_PM_REVIEW', 'pm'],
   ];
   for (const [purpose, stage] of cases) {
@@ -111,7 +111,7 @@ test('debugger diagnosis returns blocked planning tasks to their home stage', ()
   }
 });
 test('debugger decision verdict parks a blocked planning task at its human gate', () => {
-  const next = milestoneResultTransition(planningDiag('PLANNER_DECOMPOSE'), {
+  const next = milestoneResultTransition(planningDiag('TL_PLANNING'), {
     outcome: 'REQUIREMENT_DECISION_REQUIRED', summary: 'Scope question for the owner.',
     result: { questions: ['Widen the scope?'] },
   });
@@ -123,7 +123,7 @@ test('debugger decision verdict parks a blocked planning task at its human gate'
   assert.deepEqual(next.blockedRoute.history.questions, ['Widen the scope?']);
 });
 test('debugger too-large verdict sends a blocked planning task back to its tech lead without a replan request', () => {
-  const next = milestoneResultTransition(planningDiag('PLANNER_DECOMPOSE'), { outcome: 'TASK_TOO_LARGE' });
+  const next = milestoneResultTransition(planningDiag('TL_PLANNING'), { outcome: 'TASK_TOO_LARGE' });
   assert.equal(next.state, 'DONE');
   assert.deepEqual(next.blockedRoute.patch, { stage: 'tech_lead', state: 'READY', execution: null });
   assert.equal(next.planningRequest, undefined);

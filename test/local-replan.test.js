@@ -8,7 +8,7 @@ import { AriadService } from '../src/runtime/ariad-service.js';
 import { AriadProjectManager } from '../src/runtime/project-manager.js';
 import { ARIAD_MODEL_ROLES } from '../src/runtime/role-models.js';
 import { LOCAL_REPLAN_GUIDANCE } from '../src/runtime/standalone-project-runtime.js';
-import { plannerFlowTasks, createNextPlanningBatch, usesThreePassFlow } from '../src/v2/planner-flow.js';
+import { plannerFlowTasks, createNextPlanningBatch, plannerPhaseReady, usesFeaturePassFlow } from '../src/v2/planner-flow.js';
 import { plannerPrompt } from '../src/v2/role-prompts.js';
 import { createDefaultV2Roles } from '../src/v2/default-roles.js';
 import { recordRequirementsApproval } from '../src/v2/project-docs.js';
@@ -81,16 +81,17 @@ test('a LOCAL_REPLAN batch uses the single-pass planner flow and is claimed like
     request: { purpose: 'LOCAL_REPLAN', requestedBy: 'project-owner', instruction: 'x', guidance: 'g' },
     context: { sourceKind: 'project-owner-decision' },
   }];
-  assert.equal(usesThreePassFlow(requests), false);
+  assert.equal(usesFeaturePassFlow(requests), false);
   const tasks = plannerFlowTasks('batch-7-7', requests);
-  // PM settles the requirements side FIRST; decomposition depends on it.
+  // PM settles the requirements side FIRST; the TL general agent wake
+  // record is phase-gated behind it (no dependsOn chain).
   assert.equal(tasks[0].input.purpose, 'LOCAL_REPLAN_REQUIREMENTS');
   assert.equal(tasks[0].stage, 'pm');
-  const decompose = tasks.find(t => t.input?.purpose === 'PLANNER_DECOMPOSE');
-  assert.ok(decompose);
-  assert.deepEqual(decompose.dependsOn, [tasks[0].id]);
-  assert.ok(tasks.every(t => !String(t.input?.purpose ?? '').startsWith('PLANNER_FEATURES')));
-  assert.equal(tasks.length, 3);
+  const tl = tasks.find(t => t.input?.purpose === 'TL_PLANNING');
+  assert.ok(tl);
+  assert.equal(tl.dependsOn, undefined);
+  assert.equal(plannerPhaseReady({ ...tl, state: 'READY' }, tasks.map(t => ({ ...t, state: 'READY' }))), false);
+  assert.equal(tasks.length, 2);
   assert.ok(!tasks.some(t => t.input?.purpose === 'PLANNER_PM_REVIEW'), 'pm-review only for requirements-change plans; PM already gated the delta');
 
   const dir = mkdtempSync(join(tmpdir(), 'ariad-local-replan-batch-'));
@@ -107,14 +108,11 @@ test('a LOCAL_REPLAN batch uses the single-pass planner flow and is claimed like
     assert.ok(batch);
     const batchTasks = store.listTasksByFlow('P', batch.flowId);
     assert.ok(batchTasks.length > 0);
-    assert.equal(batchTasks.find(t => t.input?.purpose === 'PLANNER_DECOMPOSE')?.input?.requests?.[0]?.request?.purpose, 'LOCAL_REPLAN');
+    assert.equal(batchTasks.find(t => t.input?.purpose === 'TL_PLANNING')?.input?.requests?.[0]?.request?.purpose, 'LOCAL_REPLAN');
     const gate = batchTasks.find(t => t.input?.purpose === 'LOCAL_REPLAN_REQUIREMENTS');
     assert.ok(gate);
     assert.equal(gate.stage, 'pm');
-    assert.deepEqual(
-      batchTasks.find(t => t.input?.purpose === 'PLANNER_DECOMPOSE')?.dependsOn,
-      [gate.id],
-    );
+    assert.ok(batchTasks.every(t => !(t.dependsOn ?? []).length), 'no dependsOn chain in a planning batch');
     const pending = store.listPlanningRequests('P', { states: ['PENDING'] });
     assert.equal(pending.length, 0);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
@@ -129,18 +127,18 @@ test('a batch without a LOCAL_REPLAN request has no PM requirements gate', () =>
     context: { sourceKind: 'internal' },
   }]);
   assert.ok(tasks.every(t => t.input?.purpose !== 'LOCAL_REPLAN_REQUIREMENTS'));
-  const decompose = tasks.find(t => t.input?.purpose === 'PLANNER_DECOMPOSE');
-  assert.ok(decompose);
-  assert.equal(decompose.dependsOn, undefined);
+  const tl = tasks.find(t => t.input?.purpose === 'TL_PLANNING');
+  assert.ok(tl);
+  assert.equal(tl.dependsOn, undefined);
 });
 
-test('the decompose prompt carries a LOCAL REPLAN section with the owner requests', () => {
+test('the TL prompt carries a LOCAL REPLAN section with the owner requests', () => {
   const prompt = plannerPrompt({
     store: {},
     project: { id: 'P' },
     task: {
       input: {
-        purpose: 'PLANNER_DECOMPOSE',
+        purpose: 'TL_PLANNING',
         requests: [{
           request: {
             purpose: 'LOCAL_REPLAN',

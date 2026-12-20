@@ -20,7 +20,7 @@ const diagTask = (input = {}) => ({ taskKind: 'DIAGNOSTIC', stage: 'project_debu
 
 test('milestone executor: guided retry repairs a blocked planning task to its home stage', () => {
   const next = milestoneResultTransition(
-    diagTask({ blockedTaskId: 'P-blocked', blockedTaskKind: 'PLANNING', blockedTaskPurpose: 'PLANNER_DECOMPOSE' }),
+    diagTask({ blockedTaskId: 'P-blocked', blockedTaskKind: 'PLANNING', blockedTaskPurpose: 'TL_PLANNING' }),
     { outcome: 'RETRY_WITH_GUIDANCE', result: { guidance: 'Regenerate the sweep from the current prod baseline.' } },
   );
   assert.equal(next.state, 'DONE');
@@ -32,7 +32,7 @@ test('milestone executor: guided retry repairs a blocked planning task to its ho
 
 test('milestone executor: a guideless RETRY_WITH_GUIDANCE is not a repair', () => {
   const next = milestoneResultTransition(
-    diagTask({ blockedTaskId: 'P-blocked', blockedTaskKind: 'PLANNING', blockedTaskPurpose: 'PLANNER_DECOMPOSE' }),
+    diagTask({ blockedTaskId: 'P-blocked', blockedTaskKind: 'PLANNING', blockedTaskPurpose: 'TL_PLANNING' }),
     { outcome: 'RETRY_WITH_GUIDANCE', result: {} },
   );
   assert.equal(next.blockedRoute.patch.state, 'NEEDS_HUMAN');

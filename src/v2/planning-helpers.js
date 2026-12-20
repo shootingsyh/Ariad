@@ -28,11 +28,6 @@ export function flowTasks(store, task) {
   return store.listTasksByFlow(task.projectId, task.flowId);
 }
 
-export function predecessorResults(store, task) {
-  const byId = new Map(flowTasks(store, task).map(item => [item.id, item]));
-  return (task.dependsOn ?? []).map(id => latestRoleResult(byId.get(id))).filter(Boolean);
-}
-
 export function recordArtifactIncidentOnce(store, task, artifactRef, failure) {
   const exists = store.listIncidents(task.projectId).some(
     incident => incident?.type === 'PLANNER_ARTIFACT_INVALID'

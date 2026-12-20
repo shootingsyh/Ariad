@@ -78,7 +78,7 @@ test('STOPPED scheduling dispatches only ad-hoc TL; planning and delivery remain
     store.createTask({ taskKind: 'MILESTONE_TASK', id: 'D', projectId: 'P', stage: 'developer', milestoneId: 'M1' });
     store.createTask({ taskKind: 'PLANNING', id: 'C', projectId: 'P', scope: 'control',
       flowId: 'planner:P:unrelated', stage: 'tech_lead', state: 'READY' });
-    store.enqueuePlanningRequest({ id: 'new-plan', projectId: 'P', request: { purpose: 'PLANNER_DECOMPOSE' } });
+    store.enqueuePlanningRequest({ id: 'new-plan', projectId: 'P', request: { purpose: 'TL_PLANNING' } });
     const calls = [];
     const roles = new RoleRegistry();
     roles.register('tech_lead', {

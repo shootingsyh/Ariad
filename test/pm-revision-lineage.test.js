@@ -96,7 +96,7 @@ test('the decompose prompt orders continuation of the rejected draft for a PM re
     task: {
       id: 'planner:batch-9-9:decompose', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead',
       input: {
-        purpose: 'PLANNER_DECOMPOSE',
+        purpose: 'TL_PLANNING',
         requests: [{
           id: 'P:replan:x:1',
           request: { purpose: 'PM_PLAN_REVISION', reason: 'FAIL trace: clause missing', guidance: 'paste it verbatim', rejectedDraftVersion: 70 },
@@ -216,7 +216,7 @@ test('the decompose prompt orders verify-after-write for quoted clauses', () => 
     task: {
       id: 'planner:batch-9-9:decompose', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead',
       input: {
-        purpose: 'PLANNER_DECOMPOSE',
+        purpose: 'TL_PLANNING',
         requests: [{
           id: 'P:replan:x:1',
           request: { purpose: 'PM_PLAN_REVISION', reason: 'FAIL trace: clause missing', guidance: 'paste it verbatim', rejectedDraftVersion: 70 },
@@ -230,15 +230,15 @@ test('the decompose prompt orders verify-after-write for quoted clauses', () => 
   assert.match(prompt, /a summary claiming a fix is not evidence/);
 });
 
-test('the repair prompt protects quoted clauses in a PM revision batch', () => {
+test('the TL prompt protects quoted clauses in a PM revision batch', () => {
   const store = { listTasks: () => [], listAllTasks: () => [], listTasksByStates: () => [], listTasksByFlow: () => [], listTasksByScope: () => []};
   const prompt = plannerPrompt({
     store,
     project: { id: 'P', mode: 'NEW' },
     task: {
-      id: 'planner:batch-9-9:repair-1', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead',
+      id: 'planner:batch-9-9:tl', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead',
       input: {
-        purpose: 'PLANNER_REPAIR',
+        purpose: 'TL_PLANNING',
         requests: [{
           id: 'P:replan:x:1',
           request: { purpose: 'PM_PLAN_REVISION', reason: 'FAIL trace: clause missing', guidance: 'paste it verbatim', rejectedDraftVersion: 70 },
@@ -250,6 +250,6 @@ test('the repair prompt protects quoted clauses in a PM revision batch', () => {
     },
   });
   assert.match(prompt, /VERBATIM-PROTECTED STRINGS/);
-  assert.match(prompt, /never let a review finding rewrite them/);
+  assert.match(prompt, /never let a validation error rewrite them/);
   assert.match(prompt, /FAIL trace: clause missing/);
 });

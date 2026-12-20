@@ -11,44 +11,25 @@
 // accounting below is computed from the diff itself, so it cannot
 // disagree with what would actually land.)
 
-export const SWEEP_AUTHORSHIP_PURPOSES = ['PLANNER_DECOMPOSE', 'PLANNER_REPAIR'];
+export const SWEEP_AUTHORSHIP_PURPOSES = ['TL_PLANNING'];
 
 
-// The batch's Tech Lead authorship results in flow order, read from the
-// v2 store: decompose (round 0) then repair rounds 1..3. Only tasks with
-// a recorded ROLE_RESULT count; the latest such result per task wins.
+// The batch's Tech Lead authorship results, read from the v2 store:
+// the TL general agent wake record's submissions in this batch. Only
+// tasks with a recorded ROLE_RESULT count; the latest such result
+// per task wins. Validation runs inline in the TL submission
+// transition, after the ROLE_RESULT is recorded, so the current
+// submission is already in history when this scan runs.
 export function authorshipResultsForBatch(store, task) {
   const batchId = task?.input?.planningBatchId;
   if (!batchId || typeof store?.listAllTasks !== 'function') return [];
-  const orderOf = (t) => {
-    if (t.input?.purpose === 'PLANNER_DECOMPOSE') return 0;
-    const round = Number(t.input?.round);
-    return Number.isFinite(round) && round > 0 ? round : 99;
-  };
-  const authored = (store.listAllTasks(task.projectId) ?? [])
+  return (store.listAllTasks(task.projectId) ?? [])
     .filter(t => t?.input?.planningBatchId === batchId && SWEEP_AUTHORSHIP_PURPOSES.includes(t?.input?.purpose))
     .map(t => {
       const entry = [...(t.history ?? [])].reverse().find(h => h?.type === 'ROLE_RESULT');
-      return entry ? { taskId: t.id, order: orderOf(t), result: entry.result ?? null } : null;
+      return entry ? { taskId: t.id, result: entry.result ?? null } : null;
     })
-    .filter(item => item && item.result != null)
-    .sort((a, b) => a.order - b.order)
-    .map(({ taskId, result }) => ({ taskId, result }));
-  // Gate-repair submissions (2026-11-15 fix): when the final-validate
-  // gate fails, the Tech Lead repairs ON the validate task itself and
-  // its result is recorded in that task's own history
-  // (GATE_REPAIR_RETURNED). The validate task is not an authorship task,
-  // so the scan above never sees those submissions: a gate repair could
-  // not satisfy this gate, the re-check failed identically, and the
-  // batch escalated to SYSTEM_BLOCKED (SRPG batch-55). Count the
-  // validate task's latest Tech Lead result as the batch's latest
-  // authorship result.
-  if (task?.input?.purpose === 'PLANNER_VALIDATE' || task?.input?.purpose === 'PLANNER_FINAL_VALIDATE') {
-    const own = [...(task.history ?? [])].reverse()
-      .find(h => h?.type === 'ROLE_RESULT' && h?.role === 'tech_lead' && h.result != null);
-    if (own) authored.push({ taskId: task.id, result: own.result });
-  }
-  return authored;
+    .filter(item => item && item.result != null);
 }
 
 // Derived sweep accounting (owner design, 2026-11-22): the accounting is

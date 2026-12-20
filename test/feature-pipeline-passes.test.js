@@ -1,130 +1,182 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { plannerFlowTasks, usesThreePassFlow } from '../src/v2/planner-flow.js';
+import { plannerFlowTasks, plannerPhaseReady, usesFeaturePassFlow } from '../src/v2/planner-flow.js';
 import { createDefaultV2Roles } from '../src/v2/default-roles.js';
-import { plannerPrompt, planPayloadFromStore } from '../src/v2/role-prompts.js';
+import { plannerPrompt } from '../src/v2/role-prompts.js';
 import { buildTechLeadPrompt } from '../src/v2/tech-lead-prompt.js';
 import { VersionedStore } from '../src/v2/versioned-store.js';
 import { recordRequirementsApproval } from '../src/v2/project-docs.js';
 
-// Three-pass feature pipeline (owner decision, 2026-11-01): the single
-// Tech Lead decomposition of a version-planning batch is split into
-// (1) functional features, (2) non-functional features, (3) interfaces +
-// tasks. Each feature pass is closed by the deterministic validator -
-// never an intermediate PM gate - and the PM reviews the
-// complete plan once at the end. Support relationships are declared as
-// plain text in the feature documents (a Supports line); no new schema.
+// TL general agent (owner, 2026-12-19): the Tech Lead is not a task
+// in a planning chain. A batch carries at most three phase records
+// with no dependsOn chain - [requirements-delta (pm)] -> tl wake
+// record -> [pm-review (pm)] - phase order enforced by the
+// scheduler's plannerPhaseReady gate. The TL submits a structured
+// DB draft diff; the deterministic validation gate runs inline in
+// the submission transition (PASS promotes, FAIL returns the exact
+// errors to the same TL session, bounded). PM keeps only the
+// requirements side.
 
 const req = purpose => [{ id: `r-${purpose}`, request: { purpose }, context: {} }];
+const names = tasks => tasks.map(t => t.id.split(':').pop());
 
-test('version-planning batches use the simplified flow (owner model 2026-12-19)', () => {
+test('requirements-changing batches: TL wake record plus pm-review, no task chain', () => {
   for (const purpose of ['INITIAL_PLAN', 'UPDATE_DELIVERY_PLAN']) {
-    assert.equal(usesThreePassFlow(req(purpose)), true, purpose);
+    assert.equal(usesFeaturePassFlow(req(purpose)), true, purpose);
     const tasks = plannerFlowTasks('batch-1-1', req(purpose));
-    const names = tasks.map(t => t.id.replace('planner:batch-1-1:', ''));
-    assert.deepEqual(names, ['decompose', 'final-validate', 'pm-review']);
-    const byName = Object.fromEntries(tasks.map(t => [t.id.replace('planner:batch-1-1:', ''), t]));
-    assert.equal(byName['decompose'].dependsOn, undefined);
-    assert.deepEqual(byName['final-validate'].dependsOn, ['planner:batch-1-1:decompose']);
-    assert.equal(byName['pm-review'].input.purpose, 'PLANNER_PM_REVIEW');
+    assert.deepEqual(names(tasks), ['tl', 'pm-review']);
+    assert.ok(tasks.every(t => t.dependsOn === undefined), 'no dependsOn chain');
+    assert.equal(tasks[0].stage, 'tech_lead');
+    assert.equal(tasks[0].input.purpose, 'TL_PLANNING');
+    assert.equal(tasks[1].input.purpose, 'PLANNER_PM_REVIEW');
   }
 });
 
-test('non-version batches keep the single-pass flow', () => {
+test('pure implementation batches: TL wake record alone, PM never involved', () => {
   for (const purpose of ['TRIAGE_AND_ASSIGN_ISSUE', 'REPLAN_TASK', 'PRODUCT_DECISION_REPLAN']) {
-    assert.equal(usesThreePassFlow(req(purpose)), false, purpose);
+    assert.equal(usesFeaturePassFlow(req(purpose)), false, purpose);
     const tasks = plannerFlowTasks('batch-3-3', req(purpose));
-    assert.equal(tasks.length, 2, purpose);
-    assert.equal(tasks[0].id, 'planner:batch-3-3:decompose');
-    assert.equal(tasks[0].dependsOn, undefined);
-    assert.equal(tasks[1].input.purpose, 'PLANNER_FINAL_VALIDATE');
+    assert.deepEqual(names(tasks), ['tl'], purpose);
+    assert.equal(tasks[0].input.purpose, 'TL_PLANNING');
   }
   // PM revision batches must close with pm-review or the revised draft
   // validates but never promotes (wordcount experiment 2026-12-19).
   const revision = plannerFlowTasks('batch-3-3', req('PM_PLAN_REVISION'));
-  assert.deepEqual(revision.map(t => t.id.replace('planner:batch-3-3:', '')), ['decompose', 'final-validate', 'pm-review']);
+  assert.deepEqual(names(revision), ['tl', 'pm-review']);
   const authoring = plannerFlowTasks('batch-r', [{ id: 'x', request: { purpose: 'REQUIREMENTS_AUTHORING' }, context: {} }]);
   assert.equal(authoring.length, 1);
   assert.equal(authoring[0].input.purpose, 'REQUIREMENTS_AUTHORING');
 });
 
-function phaseValidatorSetup({ withDraft = true } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'ariad-phaseval-'));
+test('plannerPhaseReady gates TL on the PM delta and pm-review on the TL', () => {
+  const tasks = plannerFlowTasks('batch-7-7', [
+    { id: 'r', request: { purpose: 'LOCAL_REPLAN' }, context: {} },
+    { id: 'i', request: { purpose: 'INITIAL_PLAN' }, context: {} },
+  ]);
+  assert.deepEqual(names(tasks), ['requirements-delta', 'tl', 'pm-review']);
+  const withStates = states => tasks.map((t, i) => ({ ...t, state: states[i] }));
+  let flow = withStates(['READY', 'READY', 'READY']);
+  assert.equal(plannerPhaseReady(flow[0], flow), true);
+  assert.equal(plannerPhaseReady(flow[1], flow), false, 'TL waits for the PM requirements delta');
+  assert.equal(plannerPhaseReady(flow[2], flow), false, 'pm-review waits for the TL');
+  flow = withStates(['DONE', 'READY', 'READY']);
+  assert.equal(plannerPhaseReady(flow[1], flow), true);
+  assert.equal(plannerPhaseReady(flow[2], flow), false);
+  flow = withStates(['DONE', 'DONE', 'READY']);
+  assert.equal(plannerPhaseReady(flow[2], flow), true);
+  // A TL record escalated to another stage is still the TL phase.
+  flow = withStates(['DONE', 'NEEDS_HUMAN', 'READY']);
+  assert.equal(plannerPhaseReady(flow[2], flow), false);
+});
+
+const CONTRACT = { id: 'feature.alpha', nodeType: 'feature', checks: [{ id: 'c1', text: 'Alpha behaves.' }] };
+const TASK_A = { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Alpha task', parentId: null, dependsOn: [], executionMode: 'direct' };
+
+function tlSetup({ draftOps = null, siblings = [] } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'ariad-tl-agent-'));
+  mkdirSync(join(dir, '.ariad', 'docs'), { recursive: true });
+  writeFileSync(join(dir, '.ariad', 'docs', 'REQUIREMENTS.md'), '# Requirements\n\n## 1. Alpha\nAlpha must behave.\n');
+  recordRequirementsApproval(dir, { approvedBy: 'test' });
   const dbPath = join(dir, 'state.db');
-  if (withDraft) {
-    const vs = new VersionedStore(dbPath);
-    vs.initProject('P');
+  const vs = new VersionedStore(dbPath);
+  vs.initProject('P');
+  if (draftOps) {
     vs.createDraft({ createdBy: 'tl' });
-    vs.applyTreeOps([
-      { op: 'upsertContract', contract: { id: 'feature.alpha', nodeType: 'feature', checks: [{ id: 'c1', text: 'Alpha behaves.' }] } },
-    ]);
-    vs.close();
+    vs.applyTreeOps(draftOps);
   }
-  const store = { filePath: dbPath, getProject: () => ({ id: 'P', versionedTree: true, workspace: dir, goal: 'G', mode: 'STANDARD' }) };
+  vs.close();
+  const project = { id: 'P', versionedTree: true, workspace: dir, goal: 'G', mode: 'STANDARD', deliveryEnabled: false, version: 1 };
+  const store = {
+    filePath: dbPath,
+    getProject: () => project,
+    updateProject: (id, version, patch) => { Object.assign(project, patch); project.version += 1; },
+    listTasksByScope: () => siblings,
+    listPlanningRequests: () => [],
+    listAllTasks: () => siblings,
+  };
   const roles = createDefaultV2Roles({ store, workspace: dir, enqueuePlanning: () => {} });
-  const prepared = roles.plan_validator.prepare({
-    task: { id: 'vf', projectId: 'P', taskKind: 'PLANNING', stage: 'plan_validator', history: [], input: { purpose: 'PLANNER_VALIDATE_FEATURES', phase: 'functional' } },
-  });
-  return { dir, prepared };
+  const task = {
+    id: 'planner:batch-1-1:tl', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead',
+    flowId: 'planner:P:batch-1-1', history: [],
+    input: { purpose: 'TL_PLANNING', planningBatchId: 'batch-1-1', requests: [] },
+  };
+  return { dir, dbPath, project, roles, task };
 }
 
-test('phase validator passes a contracts-only draft; the reviewer payload names the draft file carrying the contracts', async () => {
-  const { dir, prepared } = phaseValidatorSetup();
-  const out = await prepared.execute();
-  assert.equal(out.outcome, 'PASS');
-  assert.equal(out.result.plan.source, 'db-draft-features');
-  assert.equal(out.result.plan.phase, 'functional');
-  assert.equal(out.result.plan.contractCount, 1);
-  // The result archived in the task carries no copy of the contracts.
-  assert.equal(out.result.plan.contracts, undefined);
-  const payload = planPayloadFromStore({ filePath: join(dir, 'state.db') }, { workspace: dir }, out.result);
-  assert.equal(payload.contracts, undefined);
-  const draftFile = JSON.parse(readFileSync(join(dir, payload.planFile), 'utf8'));
-  assert.equal(draftFile.contracts[0].id, 'feature.alpha');
+test('TL submission: deterministic gate PASS promotes inline and opens delivery (no pm-review)', () => {
+  const { dbPath, project, roles, task } = tlSetup({
+    draftOps: [{ op: 'upsertContract', contract: CONTRACT }, { op: 'upsertTask', task: TASK_A }],
+  });
+  const out = roles.tech_lead.transition({ task, result: { outcome: 'PLANNED', summary: 'diff ready', result: {} } });
+  assert.equal(out.state, 'DONE');
+  assert.equal(out.transitionHistory.type, 'TL_PLAN_PROMOTED');
+  assert.equal(project.deliveryEnabled, true);
+  const vs = new VersionedStore(dbPath);
+  try {
+    assert.equal(vs.getProdVersion(), 1);
+    assert.equal(vs.getOpenDraft(), null);
+  } finally { vs.close(); }
 });
 
-test('phase validator fails when no draft is open', async () => {
-  const { prepared } = phaseValidatorSetup({ withDraft: false });
-  const out = await prepared.execute();
-  assert.equal(out.outcome, 'NOT_PASS');
-  assert.equal(out.result.errorCode, 'NO_OPEN_DRAFT');
+test('TL submission: with pm-review in the batch, PASS hands promotion to the PM', () => {
+  const siblings = [{ id: 'planner:batch-1-1:pm-review', input: { planningBatchId: 'batch-1-1', purpose: 'PLANNER_PM_REVIEW' } }];
+  const { dbPath, roles, task } = tlSetup({
+    draftOps: [{ op: 'upsertContract', contract: CONTRACT }, { op: 'upsertTask', task: TASK_A }],
+    siblings,
+  });
+  const out = roles.tech_lead.transition({ task, result: { outcome: 'PLANNED', summary: 'diff ready', result: {} } });
+  assert.equal(out.state, 'DONE');
+  assert.equal(out.transitionHistory.type, 'TL_PLAN_VALIDATED');
+  const vs = new VersionedStore(dbPath);
+  try {
+    assert.equal(vs.getProdVersion(), null);
+    assert.ok(vs.getOpenDraft(), 'draft stays open for pm-review promotion');
+  } finally { vs.close(); }
 });
 
-test('phase validator blocks a changed feature without its document, then passes once documented', async () => {
-  const { dir, prepared } = phaseValidatorSetup();
-  const docs = join(dir, '.ariad', 'docs');
-  mkdirSync(join(docs, 'features'), { recursive: true });
-  writeFileSync(join(docs, 'REQUIREMENTS.md'), '# Requirements\n\n## 1. Alpha\nAlpha must behave.\n');
-  recordRequirementsApproval(dir, { approvedBy: 'test' });
-  writeFileSync(join(docs, 'FEATURES.md'), '# Features\n');
-  const blocked = await prepared.execute();
-  assert.equal(blocked.outcome, 'NOT_PASS');
-  assert.equal(blocked.result.errorCode, 'PROJECT_DOCS_INCOMPLETE');
-  assert.match(blocked.result.error, /feature\.alpha/);
-  writeFileSync(join(docs, 'features', 'feature.alpha.md'), '# Alpha\n\nSupports: REQUIREMENTS section 1 (Alpha).\n');
-  writeFileSync(join(docs, 'FEATURES.md'), '# Features\n\n- feature.alpha\n');
-  const passed = await prepared.execute();
-  assert.equal(passed.outcome, 'PASS');
+test('TL submission: validation FAIL returns exact errors to the same session, bounded, then NEEDS_HUMAN', () => {
+  // Draft with a contract whose check no task claims: validateVersion fails.
+  const { roles, task } = tlSetup({
+    draftOps: [{ op: 'upsertContract', contract: CONTRACT }, { op: 'upsertTask', task: { ...TASK_A, checkIds: [] } }],
+  });
+  let current = task;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const out = roles.tech_lead.transition({ task: current, result: { outcome: 'PLANNED', summary: 'diff', result: {} } });
+    assert.equal(out.state, 'READY', `attempt ${attempt}`);
+    assert.equal(out.stage, 'tech_lead');
+    assert.equal(out.transitionHistory.type, 'TL_VALIDATION_RETRY');
+    assert.equal(out.input.tlValidationRetries, attempt);
+    assert.equal(out.input.previousGateFailure.stage, 'plan_validation');
+    assert.ok(out.input.previousGateFailure.error.length > 0, 'exact error rides back');
+    current = { ...current, input: out.input };
+  }
+  const exhausted = roles.tech_lead.transition({ task: current, result: { outcome: 'PLANNED', summary: 'diff', result: {} } });
+  assert.equal(exhausted.state, 'NEEDS_HUMAN');
+  assert.equal(exhausted.transitionHistory.type, 'TL_VALIDATION_EXHAUSTED');
 });
 
-test('feature pass prompts carry the split, the Supports rule and the accounting', () => {
-  const store = { listPlanningRequests: () => [], listTasks: () => [], listAllTasks: () => [], listTasksByStates: () => [], listTasksByFlow: () => [], listTasksByScope: () => []};
+test('TL wake record runs a batch-persistent session; other TL work stays fresh', () => {
+  const { roles, task } = tlSetup();
+  const project = { id: 'P', workspace: '/tmp', mode: 'STANDARD' };
+  const prepared = roles.tech_lead.prepare({ project, task });
+  assert.equal(prepared.sessionPolicy, 'persistent');
+  assert.equal(prepared.sessionKey, 'tech_lead:P:batch-1-1');
+  assert.equal(prepared.context.sessionKey, 'tech_lead:P:batch-1-1');
+});
+
+test('TL prompt carries the single-pass model, Supports rule and sweep mandate', () => {
+  const store = { listPlanningRequests: () => [], listTasks: () => [], listAllTasks: () => [], listTasksByStates: () => [], listTasksByFlow: () => [], listTasksByScope: () => [], listHumanDecisions: () => [] };
   const project = { id: 'P', spec: 'spec', mode: 'NEW' };
-  const functional = plannerPrompt({ store, project, artifactRoot: '/tmp', task: { id: 't1', projectId: 'P', input: { purpose: 'PLANNER_FEATURES', requests: [] } } });
-  assert.match(functional, /FEATURE PASS/);
-  assert.match(functional, /CHECK LIST/);
-  assert.match(functional, /Supports line/);
-  assert.match(functional, /SUPPORTS ACCOUNTING/);
-  assert.match(functional, /no separate schema/);
-  const nonfunctional = plannerPrompt({ store, project, artifactRoot: '/tmp', task: { id: 't2', projectId: 'P', input: { purpose: 'PLANNER_FEATURES_NONFUNCTIONAL', phase: 'nonfunctional', requests: [] } } });
-  assert.match(nonfunctional, /feature pass 2 of 3/);
-  assert.match(nonfunctional, /naming the functional feature it serves/);
-  const pass3 = plannerPrompt({ store, project, artifactRoot: '/tmp', task: { id: 't3', projectId: 'P', input: { purpose: 'PLANNER_DECOMPOSE', threePass: true, requests: [] } } });
-  assert.match(pass3, /FEATURE PASS 3 OF 3/);
-  const legacy = plannerPrompt({ store, project, artifactRoot: '/tmp', task: { id: 't4', projectId: 'P', input: { purpose: 'PLANNER_DECOMPOSE', requests: [] } } });
-  assert.doesNotMatch(legacy, /FEATURE PASS 3 OF 3/);
+  const prompt = plannerPrompt({
+    store, project, artifactRoot: '/tmp',
+    task: { id: 'planner:b:tl', projectId: 'P', input: { purpose: 'TL_PLANNING', requests: [{ request: { purpose: 'INITIAL_PLAN' } }] } },
+  });
+  assert.match(prompt, /SINGLE TL PASS/);
+  assert.match(prompt, /CHECK LIST|check list/i);
+  assert.match(prompt, /Supports/);
+  assert.match(prompt, /SWEEP ACCOUNTING IS DERIVED, NOT AUTHORED/);
   assert.match(buildTechLeadPrompt({ projectContext: {}, schema: null }), /Supports declarations/);
 });

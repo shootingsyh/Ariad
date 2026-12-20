@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { validatePlanAutonomy } from './autonomy.js';
 import { evaluateIssueAssignment } from './issue-assignment.js';
 import { planningBatchRequests } from './planning-helpers.js';
-import { docsRegimeAdopted, requirementsStatus, validateFeatureDocs } from './project-docs.js';
+import { docsRegimeAdopted, requirementsStatus } from './project-docs.js';
 import { authorshipResultsForBatch } from './sweep-accounting.js';
 import { VersionedStore } from './versioned-store.js';
 
@@ -94,9 +94,6 @@ export function validatePlanDraft({ store, task, project: validatorProject, uxRe
         result: { valid: false, plan: null, error: 'REQUIREMENTS_NOT_APPROVED: the requirements document was edited after approval (or never approved) \u2014 a human must approve it (ariad project approve-requirements) before a DB draft can be validated', errorCode: 'REQUIREMENTS_NOT_APPROVED' },
       };
     }
-  }
-  if (task.input?.purpose === 'PLANNER_VALIDATE_FEATURES') {
-    return validateFeaturePhase({ store, task, validatorProject });
   }
   const draftStore = new VersionedStore(store.filePath ?? join(validatorProject.workspace, '.ariad', 'state.db'));
   try {

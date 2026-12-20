@@ -24,21 +24,6 @@ test('executor terminal mapping: planning machines block, delivery still parks f
   assert.equal(executorTransitionFromResult(pmTask, 'HUMAN_GATE').patch.state, 'NEEDS_HUMAN');
 });
 
-test('planning gate failures retry at the tech lead twice, then route to the debugger', () => {
-  const roles = createDefaultV2Roles({ store: {}, workspace: '/tmp' });
-  const base = { id: 'v', projectId: 'P', taskKind: 'PLANNING', stage: 'plan_validator', history: [] };
-  const fail = { outcome: 'FAIL', result: { error: 'bad plan' } };
-  const first = roles.plan_validator.transition({ task: { ...base, input: { purpose: 'PLANNER_FINAL_VALIDATE', planGateRetries: 0 } }, result: fail });
-  assert.equal(first.state, 'READY');
-  assert.equal(first.stage, 'tech_lead');
-  assert.equal(first.transitionHistory.type, 'PLAN_GATE_RETRY');
-  assert.equal(first.input.planGateRetries, 1);
-  const exhausted = roles.plan_validator.transition({ task: { ...base, input: { purpose: 'PLANNER_FINAL_VALIDATE', planGateRetries: 2 } }, result: fail });
-  assert.equal(exhausted.state, 'READY');
-  assert.equal(exhausted.stage, 'project_debugger');
-  assert.equal(exhausted.transitionHistory.type, 'PLAN_DEBUGGER_ROUTED');
-});
-
 test('planning debugger: one guided recovery, then a terminal SYSTEM_BLOCKED diagnosis', () => {
   const roles = createDefaultV2Roles({ store: {}, workspace: '/tmp' });
   const task = { id: 'd', projectId: 'P', taskKind: 'PLANNING', stage: 'project_debugger', input: {}, history: [] };
@@ -91,53 +76,19 @@ test('planning debugger prepare surfaces the gate failure detail', () => {
   assert.match(JSON.stringify(prepared), /M1\.json/);
 });
 
-test('final validation failure enters the counted gate ladder', () => {
-  const roles = createDefaultV2Roles({ store: {}, workspace: '/tmp' });
-  const base = { id: 'fv', projectId: 'P', taskKind: 'PLANNING', stage: 'plan_validator', history: [] };
-  const fail = { outcome: 'NOT_PASS', result: { valid: false, error: 'NO_OPEN_DRAFT: no draft', errorCode: 'NO_OPEN_DRAFT' } };
-  const first = roles.plan_validator.transition({ task: { ...base, input: { purpose: 'PLANNER_FINAL_VALIDATE', planGateRetries: 0 } }, result: fail });
-  assert.equal(first.state, 'READY');
-  assert.equal(first.stage, 'tech_lead');
-  assert.equal(first.transitionHistory.type, 'PLAN_GATE_RETRY');
-  assert.equal(first.input.planGateRetries, 1);
-});
-
-test('tech lead repair on a gate task returns it to the gate, never DONE', () => {
+test('tech lead repair on the pm-review gate returns it to the PM, never DONE', () => {
   const roles = createDefaultV2Roles({ store: {}, workspace: '/tmp' });
   const tl = { id: 'g', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', history: [] };
   const repaired = { outcome: 'PLANNED', summary: 'ok' };
-  const backToValidator = roles.tech_lead.transition({ task: { ...tl, input: { purpose: 'PLANNER_FINAL_VALIDATE', planGateRetries: 1 } }, result: repaired });
-  assert.equal(backToValidator.state, 'READY');
-  assert.equal(backToValidator.stage, 'plan_validator');
-  assert.equal(backToValidator.transitionHistory.type, 'GATE_REPAIR_RETURNED');
   const backToPm = roles.tech_lead.transition({ task: { ...tl, input: { purpose: 'PLANNER_PM_REVIEW', planGateRetries: 1 } }, result: repaired });
   assert.equal(backToPm.state, 'READY');
   assert.equal(backToPm.stage, 'pm');
-  // A non-gate planning repair still completes as before.
-  const ordinary = roles.tech_lead.transition({ task: { ...tl, input: { purpose: 'PLANNER_REPAIR' } }, result: repaired });
-  assert.equal(ordinary.state, 'DONE');
-});
-
-test('gate loop terminates: repeated validation failure reaches the debugger', () => {
-  const roles = createDefaultV2Roles({ store: {}, workspace: '/tmp' });
-  const fail = { outcome: 'NOT_PASS', result: { valid: false, error: 'still bad', errorCode: 'X' } };
-  const second = roles.plan_validator.transition({
-    task: { id: 'fv2', projectId: 'P', taskKind: 'PLANNING', stage: 'plan_validator', history: [], input: { purpose: 'PLANNER_FINAL_VALIDATE', planGateRetries: 1 } },
-    result: fail,
-  });
-  assert.equal(second.stage, 'tech_lead');
-  assert.equal(second.input.planGateRetries, 2);
-  const exhausted = roles.plan_validator.transition({
-    task: { id: 'fv3', projectId: 'P', taskKind: 'PLANNING', stage: 'plan_validator', history: [], input: { purpose: 'PLANNER_FINAL_VALIDATE', planGateRetries: 2 } },
-    result: fail,
-  });
-  assert.equal(exhausted.stage, 'project_debugger');
-  assert.equal(exhausted.transitionHistory.type, 'PLAN_DEBUGGER_ROUTED');
+  assert.equal(backToPm.transitionHistory.type, 'GATE_REPAIR_RETURNED');
 });
 
 import { VersionedStore } from '../src/v2/versioned-store.js';
 
-test('versioned decompose without a DB draft is rejected at submission, not at the gate', () => {
+test('TL submission without a DB draft is rejected at submission, not at a gate task', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ariad-nodraft-'));
   const file = join(dir, 'state.db');
   const vs = new VersionedStore(file);
@@ -146,7 +97,7 @@ test('versioned decompose without a DB draft is rejected at submission, not at t
   const store = { filePath: file, getProject: () => ({ id: 'P', versionedTree: true, workspace: dir }) };
   const roles = createDefaultV2Roles({ store, workspace: dir });
   const out = roles.tech_lead.transition({
-    task: { id: 'd1', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', history: [], input: { purpose: 'PLANNER_DECOMPOSE', planGateRetries: 0 } },
+    task: { id: 'd1', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', history: [], input: { purpose: 'TL_PLANNING', planGateRetries: 0 } },
     result: { outcome: 'PLANNED', summary: 'plan ready', result: null },
   });
   assert.equal(out.state, 'READY');
@@ -157,7 +108,7 @@ test('versioned decompose without a DB draft is rejected at submission, not at t
 
 import { recordRequirementsApproval } from '../src/v2/project-docs.js';
 
-test('versioned decompose is bounced at submission when requirements are missing', () => {
+test('TL submission is bounced when requirements are missing', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ariad-reqgate-'));
   mkdirSync(join(dir, '.ariad', 'docs'), { recursive: true });
   const file = join(dir, 'state.db');
@@ -167,7 +118,7 @@ test('versioned decompose is bounced at submission when requirements are missing
   const store = { filePath: file, getProject: () => ({ id: 'P', versionedTree: true, workspace: dir }) };
   const roles = createDefaultV2Roles({ store, workspace: dir });
   const out = roles.tech_lead.transition({
-    task: { id: 'd2', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', history: [], input: { purpose: 'PLANNER_DECOMPOSE', planGateRetries: 0 } },
+    task: { id: 'd2', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', history: [], input: { purpose: 'TL_PLANNING', planGateRetries: 0 } },
     result: { outcome: 'PLANNED', summary: 'plan ready', result: null },
   });
   // The requirements gate is a deliberate human channel, not machinery
@@ -176,14 +127,14 @@ test('versioned decompose is bounced at submission when requirements are missing
   assert.equal(out.state, 'NEEDS_HUMAN');
   assert.equal(out.transitionHistory.type, 'REQUIREMENTS_GATE');
   const exhausted = roles.tech_lead.transition({
-    task: { id: 'd2b', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', history: [], input: { purpose: 'PLANNER_DECOMPOSE', planGateRetries: 2 } },
+    task: { id: 'd2b', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', history: [], input: { purpose: 'TL_PLANNING', planGateRetries: 2 } },
     result: { outcome: 'PLANNED', summary: 'plan ready', result: null },
   });
   assert.equal(exhausted.state, 'NEEDS_HUMAN');
   assert.equal(exhausted.transitionHistory.type, 'REQUIREMENTS_GATE');
 });
 
-test('approved requirements let the decompose submission reach the draft check', () => {
+test('approved requirements let the TL submission reach the draft check', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ariad-reqok-'));
   mkdirSync(join(dir, '.ariad', 'docs'), { recursive: true });
   writeFileSync(join(dir, '.ariad', 'docs', 'REQUIREMENTS.md'), '# Requirements\n\nBaseline.\n');
@@ -195,7 +146,7 @@ test('approved requirements let the decompose submission reach the draft check',
   const store = { filePath: file, getProject: () => ({ id: 'P', versionedTree: true, workspace: dir }) };
   const roles = createDefaultV2Roles({ store, workspace: dir });
   const out = roles.tech_lead.transition({
-    task: { id: 'd3', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', history: [], input: { purpose: 'PLANNER_DECOMPOSE', planGateRetries: 0 } },
+    task: { id: 'd3', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', history: [], input: { purpose: 'TL_PLANNING', planGateRetries: 0 } },
     result: { outcome: 'PLANNED', summary: 'plan ready', result: null },
   });
   assert.equal(out.input.previousGateFailure.blockedType, 'TL_PLAN_WITHOUT_DRAFT');

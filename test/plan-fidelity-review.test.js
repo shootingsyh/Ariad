@@ -199,20 +199,39 @@ test('PM plan review inherits prior objections and all human decisions as payloa
 
 test('PM plan-review payload carries the derived sweep accounting and the plan diff (2026-11-22)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ariad-pmsweep-'));
-  const derived = { derived: true, entries: [{ taskId: 'T-battle', disposition: 'revised', reason: 'fields changed: acceptanceCriteria' }, { taskId: 'T-combat', disposition: 'non-conflicting', reason: 'unchanged by the draft' }] };
-  const diff = { draftVersion: 8, baseVersion: 7, diffHash: 'abc123hash', tasks: { added: [], removed: [], changed: ['T-battle'] }, contracts: { added: [], removed: [], changed: [] }, detail: { tasks: { 'T-battle': { acceptanceCriteria: { from: ['old'], to: ['new'] } } }, contracts: {} } };
-  const fv = { id: 'fv1', projectId: 'P', taskKind: 'PLANNING', stage: 'plan_validator', flowId: 'flow-1', history: [{ type: 'ROLE_RESULT', role: 'plan_validator', outcome: 'PASS', result: { plan: { tasks: [], sweepAccounting: derived, diff } } }] };
-  const decompose = { id: 'planner:b9:decompose', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', flowId: 'flow-1', input: { planningBatchId: 'b9', purpose: 'PLANNER_DECOMPOSE' }, history: [{ type: 'ROLE_RESULT', role: 'tech_lead', outcome: 'PLANNED', summary: 'drafted', result: {} }] };
-  const pmTask = { id: 'pr9', projectId: 'P', taskKind: 'PLANNING', stage: 'pm', flowId: 'flow-1', dependsOn: ['fv1'], history: [], input: { purpose: 'PLANNER_PM_REVIEW', planningBatchId: 'b9' } };
-  const store = { filePath: join(dir, 'state.db'), getProject: () => ({ id: 'P', versionedTree: true, workspace: dir, goal: 'G', mode: 'STANDARD', takeoverReviewRequired: false }), updateProject: () => ({}), listTasks: () => [fv, pmTask, decompose], listAllTasks: () => [fv, pmTask, decompose], listTasksByStates: () => [fv, pmTask, decompose], listTasksByFlow: () => [fv, pmTask, decompose], listTasksByScope: () => [fv, pmTask, decompose], listPlanningRequests: () => [{ batchId: 'b9', request: { purpose: 'PM_PLAN_REVISION' } }] };
+  // No final-validate task precedes the review anymore (TL general
+  // agent, 2026-12-19): the payload is assembled from the open draft
+  // itself, so seed a real prod + draft diff.
+  const vs = new VersionedStore(join(dir, 'state.db'));
+  vs.initProject('P');
+  const contract = { id: 'feature.alpha', nodeType: 'feature', checks: [{ id: 'c1', text: 'Alpha behaves.' }] };
+  const battle = { id: 'T-battle', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Battle', parentId: null, dependsOn: [], acceptanceCriteria: ['old'] };
+  const combat = { id: 'T-combat', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Combat', parentId: null, dependsOn: [], acceptanceCriteria: ['same'] };
+  vs.createDraft({ createdBy: 'tl' });
+  vs.applyTreeOps([
+    { op: 'upsertContract', contract },
+    { op: 'upsertTask', task: battle },
+    { op: 'upsertTask', task: combat },
+  ]);
+  vs.promoteDraft({ approvedBy: 'pm' });
+  vs.createDraft({ createdBy: 'tl' });
+  vs.applyTreeOps([{ op: 'patchTask', taskId: 'T-battle', set: { acceptanceCriteria: ['new'] } }]);
+  const diffHash = vs.diffDraft().diffHash;
+  vs.close();
+  const tl = { id: 'planner:b9:tl', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead', flowId: 'flow-1', input: { planningBatchId: 'b9', purpose: 'TL_PLANNING' }, history: [{ type: 'ROLE_RESULT', role: 'tech_lead', outcome: 'PLANNED', summary: 'drafted', result: {} }] };
+  const pmTask = { id: 'pr9', projectId: 'P', taskKind: 'PLANNING', stage: 'pm', flowId: 'flow-1', history: [], input: { purpose: 'PLANNER_PM_REVIEW', planningBatchId: 'b9' } };
+  const store = { filePath: join(dir, 'state.db'), getProject: () => ({ id: 'P', versionedTree: true, workspace: dir, goal: 'G', mode: 'STANDARD', takeoverReviewRequired: false }), updateProject: () => ({}), listTasks: () => [tl, pmTask], listAllTasks: () => [tl, pmTask], listTasksByStates: () => [tl, pmTask], listTasksByFlow: () => [tl, pmTask], listTasksByScope: () => [tl, pmTask], listPlanningRequests: () => [{ batchId: 'b9', request: { purpose: 'PM_PLAN_REVISION' } }] };
   const roles = createDefaultV2Roles({ store, workspace: dir, enqueuePlanning: () => {} });
   const prepared = roles.pm.prepare({ project: { id: 'P', workspace: dir, mode: 'STANDARD' }, task: pmTask });
   const prompt = prepared.context.v2Prompt;
   assert.match(prompt, /"sweepAccounting": \{/);
   assert.match(prompt, /"derived": true/);
   assert.match(prompt, /"taskId": "T-battle"/);
+  assert.match(prompt, /"disposition": "revised"/);
+  assert.match(prompt, /"taskId": "T-combat"/);
+  assert.match(prompt, /"disposition": "non-conflicting"/);
   assert.match(prompt, /"planDiff": \{/);
-  assert.match(prompt, /"diffHash": "abc123hash"/);
+  assert.ok(prompt.includes(diffHash), 'payload carries the open draft diffHash');
   assert.match(prompt, /YOU APPROVE THE DIFF, NOT A SUMMARY OF IT/);
   assert.match(prompt, /result\.approvedDiffHash must carry the payload planDiff\.diffHash verbatim/);
 });

@@ -40,6 +40,11 @@ export const UX_DESIGN_DOCUMENT_DOCTRINE = [
 // human decision instead of spawning another full replan.
 export const PM_REVISION_ROUND_CAP = 5;
 
+// TL general agent validation repairs: a submitted diff that fails
+// the deterministic gate returns to the same TL session with the
+// exact errors this many times before the batch parks NEEDS_HUMAN.
+export const TL_VALIDATION_RETRY_CAP = 3;
+
 // Revision rounds are counted per draft lineage: only PM_PLAN_REVISION
 // requests created after the most recent PLAN_ACCEPTED pm review count
 // toward the cap. Counting every revision in project history lets
@@ -110,7 +115,7 @@ export function pmRevisionRoundsSinceAcceptance(store, projectId) {
   }).length;
 }
 
-import { pmEscalationHasQuestions, taskHasArtistFlow, flowTasks, latestRoleResult, predecessorResults, failureCount, roleSealFailureCount, strategyEpoch, planningBatchRequests, isTakeoverPlanningTask, iterationRequest, debugHoldPending } from './planning-helpers.js';
+import { pmEscalationHasQuestions, taskHasArtistFlow, flowTasks, latestRoleResult, failureCount, roleSealFailureCount, strategyEpoch, planningBatchRequests, isTakeoverPlanningTask, iterationRequest, debugHoldPending } from './planning-helpers.js';
 import { ARTIST_PROMPT, CODE_NAVIGATION_PROMPT, DEVELOPER_REUSE_PROMPT, REVIEWER_FRESH_EVIDENCE_PROMPT, deliveryRoleSuffix, plannerPrompt, planPayloadFromStore } from './role-prompts.js';
 export function createDefaultV2Roles({
   store,
@@ -246,10 +251,9 @@ export function createDefaultV2Roles({
           };
         }
         if (result.outcome === 'PLANNED' || result.outcome === 'REPLANNED') {
-          if (task.input?.purpose === 'PLANNER_FINAL_VALIDATE' || task.input?.purpose === 'PLANNER_PM_REVIEW') {
-            const gateStage = task.input.purpose === 'PLANNER_FINAL_VALIDATE' ? 'plan_validator' : 'pm';
+          if (task.input?.purpose === 'PLANNER_PM_REVIEW') {
             return {
-              stage: gateStage,
+              stage: 'pm',
               state: 'READY',
               transitionHistory: {
                 type: 'GATE_REPAIR_RETURNED',
@@ -260,7 +264,7 @@ export function createDefaultV2Roles({
               },
             };
           }
-          if (task.input?.purpose === 'PLANNER_DECOMPOSE' || task.input?.purpose === 'PLANNER_FEATURES' || task.input?.purpose === 'PLANNER_FEATURES_FUNCTIONAL') {
+          if (task.input?.purpose === 'TL_PLANNING') {
             const proj = store.getProject?.(task.projectId);
             // Requirements gate (design 2026-10-31): decomposition of a
             // new version starts only from human-approved requirements.
@@ -321,6 +325,100 @@ export function createDefaultV2Roles({
                 },
               };
             }
+            // Deterministic gate, inline (owner, 2026-12-19): the TL
+            // is a general agent, not a task in a chain, so its
+            // submitted diff is verified here, in the same result
+            // transition - no final-validate task, no critic rounds.
+            // PASS promotes at once unless this batch carries a
+            // pm-review (requirements change), which owns promotion.
+            // FAIL returns the exact errors to the same TL session
+            // (previousGateFailure rides the next prompt; the session
+            // is persistent per batch) for a bounded repair;
+            // exhausting the bound parks NEEDS_HUMAN.
+            const verdict = validatePlanDraft({
+              store, task, project: proj, uxReviewEnabled, artPipelineEnabled,
+            });
+            if (verdict.outcome !== 'PASS') {
+              const retries = task.input?.tlValidationRetries ?? 0;
+              const failure = {
+                stage: 'plan_validation',
+                error: verdict.result?.error ?? 'Planner validation failed.',
+                errorCode: verdict.result?.errorCode ?? null,
+              };
+              if (retries < TL_VALIDATION_RETRY_CAP) {
+                return {
+                  state: 'READY', stage: 'tech_lead',
+                  input: { ...(task.input ?? {}), tlValidationRetries: retries + 1, previousGateFailure: { ...failure, attempt: retries + 1 } },
+                  transitionHistory: {
+                    type: 'TL_VALIDATION_RETRY', role: 'tech_lead', attempt: retries + 1,
+                    summary: failure.error, errorCode: failure.errorCode,
+                    at: new Date().toISOString(),
+                  },
+                };
+              }
+              return {
+                state: 'NEEDS_HUMAN',
+                transitionHistory: {
+                  type: 'TL_VALIDATION_EXHAUSTED', role: 'tech_lead',
+                  summary: 'Deterministic plan validation still failing after ' + TL_VALIDATION_RETRY_CAP + ' TL repair rounds: ' + failure.error,
+                  errorCode: failure.errorCode,
+                  questions: ['The Tech Lead could not produce a valid plan diff for this batch. Inspect the draft and the validation error, then direct the repair or re-issue the planning request.'],
+                  at: new Date().toISOString(),
+                },
+              };
+            }
+            const batchId = task.input?.planningBatchId;
+            const siblings = typeof store?.listTasksByScope === 'function'
+              ? (store.listTasksByScope(task.projectId, 'control') ?? [])
+              : [];
+            const hasPmReview = siblings.some(t => t.id !== task.id
+              && t.input?.planningBatchId === batchId
+              && t.input?.purpose === 'PLANNER_PM_REVIEW');
+            if (hasPmReview) {
+              return { state: 'DONE', transitionHistory: {
+                type: 'TL_PLAN_VALIDATED', role: 'tech_lead',
+                summary: 'Deterministic gate PASS on draft v' + verdict.result.plan.version + ' (diff ' + verdict.result.plan.diffHash + '); pm-review owns promotion for this requirements-changing batch.',
+                at: new Date().toISOString(),
+              } };
+            }
+            let versionedStore = null;
+            try {
+              versionedStore = new VersionedStore(store.filePath ?? join(proj.workspace, '.ariad', 'state.db'));
+              if (versionedStore.getOpenDraft()) {
+                const landed = promoteVersionedDraft({
+                  versionedStore, approvedBy: 'deterministic_gate', workspace: proj.workspace,
+                  expectedDiffHash: verdict.result?.plan?.diffHash ?? null,
+                  uxReviewEnabled, artPipelineEnabled,
+                });
+                const fresh = store.getProject(task.projectId);
+                if (fresh && fresh.deliveryEnabled !== true) {
+                  store.updateProject(task.projectId, fresh.version, { deliveryEnabled: true });
+                }
+                return { state: 'DONE', transitionHistory: {
+                  type: 'TL_PLAN_PROMOTED', role: 'tech_lead',
+                  summary: 'Deterministic gate PASS promoted draft v' + landed.version + ' to prod and opened delivery (no pm-review in this batch).',
+                  at: new Date().toISOString(),
+                } };
+              }
+            } catch (error) {
+              if (error?.code !== 'EMPTY_DIFF' && error?.code !== 'NO_OPEN_DRAFT') {
+                return { state: 'NEEDS_HUMAN', transitionHistory: {
+                  type: 'TL_PROMOTION_BLOCKED', role: 'tech_lead',
+                  summary: 'Gate PASS but draft promotion failed: ' + error.message,
+                  at: new Date().toISOString(),
+                } };
+              }
+              // Empty diff is a legitimate close (issue rejected as
+              // duplicate/non-defect, fix inserted as a general task):
+              // discard the empty draft so the next batch starts
+              // from prod, mirroring the PM empty-acceptance close.
+              try { versionedStore?.discardDraft(); } catch { /* protected revision base: leave it */ }
+              return { state: 'DONE', transitionHistory: {
+                type: 'TL_PLAN_EMPTY', role: 'tech_lead',
+                summary: 'Deterministic gate PASS and the draft changes nothing against prod (' + error.code + '): closed empty, prod remains authoritative.',
+                at: new Date().toISOString(),
+              } };
+            } finally { versionedStore?.close(); }
           }
           return scopeOfTask(task) === 'control'
             ? { state: 'DONE' }
@@ -337,65 +435,6 @@ export function createDefaultV2Roles({
             at: new Date().toISOString(),
           },
         };
-    },
-    plan_validator: ({ task, result }) => {
-        if (task.input?.purpose === 'PLANNER_FINAL_VALIDATE' && result.outcome !== 'PASS') {
-          return {
-            state: 'NEEDS_HUMAN',
-            transitionHistory: {
-              type: 'PLANNER_VALIDATION_ESCALATION',
-              role: 'plan_validator',
-              summary: result.result?.error ?? 'Planner validation failed after deterministic repair paths.',
-              errorCode: result.result?.errorCode ?? null,
-              at: new Date().toISOString(),
-            },
-          };
-        }
-        // Pure-implementation batches carry no pm-review (owner model
-        // 2026-12-19): the deterministic gate is the promotion point.
-        // Without this, a validated draft never lands and delivery
-        // never opens (wordcount experiment 2026-12-19).
-        if (task.input?.purpose === 'PLANNER_FINAL_VALIDATE' && result.outcome === 'PASS') {
-          const batchId = task.input?.planningBatchId;
-          const siblings = typeof store?.listTasksByScope === 'function'
-            ? (store.listTasksByScope(task.projectId, 'control') ?? [])
-            : [];
-          const hasPmReview = siblings.some(t => t.id !== task.id
-            && t.input?.planningBatchId === batchId
-            && t.input?.purpose === 'PLANNER_PM_REVIEW');
-          if (!hasPmReview) {
-            const proj = store.getProject(task.projectId);
-            let versionedStore = null;
-            try {
-              versionedStore = new VersionedStore(store.filePath ?? join(proj.workspace, '.ariad', 'state.db'));
-              if (versionedStore.getOpenDraft()) {
-                const landed = promoteVersionedDraft({
-                  versionedStore, approvedBy: 'plan_validator', workspace: proj.workspace,
-                  expectedDiffHash: result.result?.plan?.diffHash ?? null,
-                  uxReviewEnabled, artPipelineEnabled,
-                });
-                const fresh = store.getProject(task.projectId);
-                if (fresh && fresh.deliveryEnabled !== true) {
-                  store.updateProject(task.projectId, fresh.version, { deliveryEnabled: true });
-                }
-                return { state: 'DONE', transitionHistory: {
-                  type: 'VALIDATOR_PROMOTED_DRAFT', role: 'plan_validator',
-                  summary: 'Deterministic gate PASS promoted draft v' + landed.version + ' to prod (no pm-review in this batch) and opened delivery.',
-                  at: new Date().toISOString(),
-                } };
-              }
-            } catch (error) {
-              if (error?.code !== 'EMPTY_DIFF' && error?.code !== 'NO_OPEN_DRAFT') {
-                return { state: 'NEEDS_HUMAN', transitionHistory: {
-                  type: 'VALIDATOR_PROMOTION_BLOCKED', role: 'plan_validator',
-                  summary: 'Gate PASS but draft promotion failed: ' + error.message,
-                  at: new Date().toISOString(),
-                } };
-              }
-            } finally { versionedStore?.close(); }
-          }
-        }
-        return { state: 'DONE' };
     },
     pm: ({ task, result }) => {
         if (task.input?.purpose === 'REQUIREMENTS_AUTHORING') {
@@ -749,12 +788,8 @@ export function createDefaultV2Roles({
   };
 
   const PLAN_SIGNALS = {
-    PLAN: { 'DONE:': 'FINISH', 'READY:tech_lead': 'ADVANCE', 'READY:plan_validator': 'REVALIDATE', 'READY:pm': 'ESCALATE', 'READY:project_debugger': 'ROUTE_DEBUG', 'NEEDS_HUMAN:': 'BLOCKED' },
-    VALIDATE: { 'DONE:': 'FINISH', 'READY:tech_lead': 'ESCALATE', 'READY:project_debugger': 'ROUTE_DEBUG', 'NEEDS_HUMAN:': 'BLOCKED' },
+    PLAN: { 'DONE:': 'FINISH', 'READY:tech_lead': 'ADVANCE', 'READY:pm': 'ESCALATE', 'READY:project_debugger': 'ROUTE_DEBUG', 'NEEDS_HUMAN:': 'BLOCKED' },
     PM_REVIEW: { 'DONE:': 'FINISH', 'READY:tech_lead': 'ESCALATE', 'READY:project_debugger': 'ROUTE_DEBUG', 'NEEDS_HUMAN:': 'BLOCKED' },
-    FEATURE_PLAN: { 'READY:milestone_planner': 'ADVANCE_MILESTONE', 'READY:interface_architect': 'ADVANCE_INTERFACE', 'READY:tech_lead': 'RETRY', 'READY:project_debugger': 'ROUTE_DEBUG', 'DONE:': 'FINISH', 'NEEDS_HUMAN:': 'BLOCKED' },
-    MILESTONE_PLAN: { 'READY:interface_architect': 'ADVANCE_INTERFACE', 'READY:tech_lead': 'RETRY', 'READY:project_debugger': 'ROUTE_DEBUG', 'DONE:': 'FINISH', 'NEEDS_HUMAN:': 'BLOCKED' },
-    INTERFACE_PLAN: { 'DONE:': 'FINISH', 'READY:tech_lead': 'RETRY', 'READY:project_debugger': 'ROUTE_DEBUG', 'NEEDS_HUMAN:': 'BLOCKED' },
     DEBUG: { 'READY:tech_lead': 'REPAIRED', 'SYSTEM_BLOCKED:': 'NEEDS_HUMAN' },
   };
 
@@ -826,6 +861,7 @@ export function createDefaultV2Roles({
       && legacy.transitionHistory?.type !== 'PM_HUMAN_DECISION'
       && legacy.transitionHistory?.type !== 'REQUIREMENTS_GATE'
       && legacy.transitionHistory?.type !== 'VERSIONED_TREE_PLAN_EMPTY_ESCALATION'
+      && legacy.transitionHistory?.type !== 'TL_VALIDATION_EXHAUSTED'
       && legacy.transitionHistory?.type !== 'DEBUG_HOLD') {
       const retries = task.input?.planGateRetries ?? 0;
       const blockedType = legacy.transitionHistory?.type ?? null;
@@ -852,7 +888,7 @@ export function createDefaultV2Roles({
     // The PM's deliberate human gate (requirements call / takeover review
     // / debug hold) exits the executor through its own terminal, not the
     // failure path.
-    if (['PM_HUMAN_DECISION', 'REQUIREMENTS_GATE', 'DEBUG_HOLD', 'VERSIONED_TREE_PLAN_EMPTY_ESCALATION'].includes(legacy.transitionHistory?.type)) signal = 'HUMAN_GATE';
+    if (['PM_HUMAN_DECISION', 'REQUIREMENTS_GATE', 'DEBUG_HOLD', 'VERSIONED_TREE_PLAN_EMPTY_ESCALATION', 'TL_VALIDATION_EXHAUSTED'].includes(legacy.transitionHistory?.type)) signal = 'HUMAN_GATE';
     if (!signal) throw new Error(`PLAN_EXECUTOR_UNMAPPED_MOVE:${binding.state}/${state}:${stage ?? ''}`);
     const resolved = executorTransitionFromResult(task, signal);
     if (!resolved) throw new Error(`PLAN_EXECUTOR_BINDING_MISSING:${task.id}`);
@@ -1401,6 +1437,10 @@ export function createDefaultV2Roles({
       // durable project model lives in the store/docs and every TL prompt
       // is self-contained; the former persistent TL session grew past the
       // model context window and hard-blocked planning (SRPG batch-40).
+      // The TL general agent (2026-12-19) keeps that bound: its session
+      // is persistent only within one planning batch, so a validation
+      // repair continues the conversation that authored the diff,
+      // while each new batch still starts fresh.
       sessionPolicy: 'fresh',
       prepare: ({ project, task }) => {
         if (task.taskKind === 'ADHOC_ANALYSIS') {
@@ -1426,7 +1466,16 @@ export function createDefaultV2Roles({
           'FINAL RESULT',
           'After completing all required file writes, submit outcome PLANNED through the provider structured role-result mechanism when available; terminal JSON is not accepted as a result.',
         ].join('\n');
-        return prepareLlm(task, prompt);
+        const spec = prepareLlm(task, prompt);
+        if (task.input?.purpose === 'TL_PLANNING') {
+          return {
+            ...spec,
+            sessionPolicy: 'persistent',
+            sessionKey: `tech_lead:${task.projectId}:${task.input?.planningBatchId ?? task.id}`,
+            context: { ...spec.context, sessionKey: `tech_lead:${task.projectId}:${task.input?.planningBatchId ?? task.id}` },
+          };
+        }
+        return spec;
       },
       transition: ({ task, result }) => planResultTransition(task, result) ?? techLeadDeliveryTransition(task, result),
     },
@@ -1519,7 +1568,19 @@ export function createDefaultV2Roles({
         }
         const humanDecision = [...(task.history ?? [])].reverse()
           .find(entry => entry?.type === 'HUMAN_DECISION')?.decision ?? null;
-        const validation = predecessorResults(store, task)[0]?.result ?? null;
+        // No final-validate task precedes this review anymore: the
+        // TL general agent's diff was verified inline at submission,
+        // and the payload is assembled from the open draft itself.
+        let validation = null;
+        try {
+          const draftDb = new VersionedStore(store.filePath ?? join(project.workspace, '.ariad', 'state.db'));
+          try {
+            const open = draftDb.getOpenDraft();
+            if (open) {
+              validation = { valid: true, plan: { source: 'db-draft', version: open.version, diffHash: draftDb.diffDraft().diffHash } };
+            }
+          } finally { draftDb.close(); }
+        } catch { validation = null; }
         const takeover = isTakeoverPlanningTask(store, task);
         const iteration = iterationRequest(store, task);
         // Inherited review context: a fresh per-review session must not

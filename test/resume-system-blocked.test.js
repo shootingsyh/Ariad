@@ -25,7 +25,7 @@ test('manual resume routes a diagnosed planning block back to the tech lead', (t
   seedBlockedTask(store, {
     id: 'repair-1', taskKind: 'PLANNING', stage: 'project_debugger', state: 'SYSTEM_BLOCKED',
     flowId: 'planner:P:b1',
-    input: { purpose: 'PLANNER_DECOMPOSE', planGateRetries: 2, planDebuggerRecoveryCount: 1, previousGateFailure: { summary: 'two sibling imports' } },
+    input: { purpose: 'TL_PLANNING', planGateRetries: 2, planDebuggerRecoveryCount: 1, previousGateFailure: { summary: 'two sibling imports' } },
     history: [
       { type: 'PLAN_DEBUGGER_DIAGNOSIS', outcome: 'WRONG_IMPLEMENTATION_APPROACH', guidance: 'No one-file repair can pass.' },
     ],

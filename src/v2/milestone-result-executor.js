@@ -64,8 +64,11 @@ export function debuggerAutoCarry(task, result) {
 // planning task at its human gate instead (see the blockedRoute patch
 // in the project_debugger case below).
 export function plannerHomeStage(purpose) {
-  if (purpose === 'PLANNER_PM_REVIEW' || purpose === 'REQUIREMENTS_AUTHORING') return 'pm';
-  if (typeof purpose === 'string' && purpose.includes('VALIDATE')) return 'plan_validator';
+  // PM owns the requirements side; everything else in a planning
+  // batch is the TL general agent (validation is inline there, so
+  // no validator stage exists to return to).
+  if (purpose === 'PLANNER_PM_REVIEW' || purpose === 'REQUIREMENTS_AUTHORING'
+    || purpose === 'LOCAL_REPLAN_REQUIREMENTS') return 'pm';
   return 'tech_lead';
 }
 

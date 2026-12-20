@@ -752,7 +752,7 @@ test('scheduler drains planning batches before dispatching delivery work', async
     assert.equal(store.getTask('DELIVERY').state, 'READY');
     assert.equal(first.started.length, 1);
     const firstPlanner = store.getTask(first.started[0]);
-    assert.equal(firstPlanner.input.purpose, 'PLANNER_DECOMPOSE');
+    assert.equal(firstPlanner.input.purpose, 'TL_PLANNING');
     assert.deepEqual(firstPlanner.input.requests.map(x => x.id), ['REQ-1']);
     assert.equal(store.getPlanningRequest('REQ-1').state, 'CLAIMED');
 
@@ -819,10 +819,10 @@ test('planning batch atomically snapshots all currently pending requests in arri
       batchId: 'batch-test',
       requestIds: pending.map(x => x.id),
       tasks: [{
-        id: 'planner:test:decompose',
+        id: 'planner:test:tl',
         stage: 'tech_lead',
         input: {
-          purpose: 'PLANNER_DECOMPOSE',
+          purpose: 'TL_PLANNING',
           planningBatchId: 'batch-test',
           requests: pending.map(x => ({ id: x.id, sequence: x.sequence })),
         },
@@ -837,7 +837,7 @@ test('planning batch atomically snapshots all currently pending requests in arri
         ['R3', 'CLAIMED', 'batch-test'],
       ]
     );
-    const plannerTask = store.getTask('planner:test:decompose');
+    const plannerTask = store.getTask('planner:test:tl');
     assert.deepEqual(plannerTask.input.requests.map(x => x.id), ['R1', 'R2', 'R3']);
 
     store.close();

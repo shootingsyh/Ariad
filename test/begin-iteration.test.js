@@ -329,7 +329,7 @@ test('planner decompose prompt never reads the disk bundle for DB-first projects
   const task = {
     id: 'planner:b:dependencies',
     projectId: 'demo',
-    input: { purpose: 'PLANNER_DECOMPOSE', planningBatchId: 'b', requests: [] },
+    input: { purpose: 'TL_PLANNING', planningBatchId: 'b', requests: [] },
   };
   const store = { listTasks: () => [], getProject: () => null };
   // DB-first: the prompt is built for the draft flow and never touches

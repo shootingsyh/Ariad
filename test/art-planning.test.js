@@ -227,7 +227,7 @@ test('planner prompt carries the art rules only when the pipeline is enabled', (
   const task = {
     id: 't1', projectId: 'P',
     input: {
-      purpose: 'PLANNER_DECOMPOSE',
+      purpose: 'TL_PLANNING',
       requests: [{ id: 'r1', request: { purpose: 'TRIAGE_AND_ASSIGN_ISSUE', issueId: 'i1' }, context: {} }],
     },
   };

@@ -634,7 +634,7 @@ export function piSessionManagerForSpec(spec, paths, workspace) {
 // ARIAD_PM_COMPACT_RATIO) for tests/operations.
 export const SESSION_COMPACT_RATIO = 0.7;
 export const PM_SESSION_COMPACT_RATIO = SESSION_COMPACT_RATIO;
-const COMPACT_GUARDED_ROLES = new Set(['pm', 'project_debugger']);
+const COMPACT_GUARDED_ROLES = new Set(['pm', 'project_debugger', 'tech_lead']);
 
 export function sessionCompactRatio(env = process.env) {
   const parsed = Number(env?.ARIAD_SESSION_COMPACT_RATIO ?? env?.ARIAD_PM_COMPACT_RATIO);

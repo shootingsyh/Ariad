@@ -4,7 +4,7 @@ import { RoleResultDispatcher } from './role-result-dispatcher.js';
 import { graphKey } from './sqlite-store.js';
 import { buildExecutionGraph, partitionExecutionGraphs } from './execution-graph.js';
 import { auditTasks, orderCandidates } from './dispatch-fairness.js';
-import { createNextPlanningBatch, isPlannerTask } from './planner-flow.js';
+import { createNextPlanningBatch, isPlannerTask, plannerPhaseReady } from './planner-flow.js';
 import { releaseParkedTasks } from './replan-resolution.js';
 import { DEFAULT_RESIDENCY_CONFIG, evaluateMediaSwitch, residencyBatchInFlight, residencyBatchSettled, serviceForRequirements } from './service-residency.js';
 import { applyTaskEvent } from './state-machine.js';
@@ -303,6 +303,20 @@ export class V2Scheduler {
       // result) is never frozen by the wait itself.
       schedulableTasks = schedulableTasks.filter(task => scopeOfTask(task) !== 'delivery');
     }
+    // Planning phase gate (TL general agent, 2026-12-19): batch
+    // records carry no dependsOn chain; a phase record dispatches
+    // only once the phase before it settled (requirements-delta ->
+    // TL -> pm-review).
+    if (!adhocOnly) {
+      const byFlow = new Map();
+      for (const task of allTasks) {
+        if (!task.flowId) continue;
+        if (!byFlow.has(task.flowId)) byFlow.set(task.flowId, []);
+        byFlow.get(task.flowId).push(task);
+      }
+      schedulableTasks = schedulableTasks.filter(task =>
+        !isPlannerTask(task) || plannerPhaseReady(task, byFlow.get(task.flowId) ?? []));
+    }
     // Service residency: manage the GPU residency before building
     // candidates. An open media residency gates the dispatch loop
     // below. A new window opens on the residency triggers alone
@@ -484,7 +498,7 @@ export class V2Scheduler {
             provenance: structuredClone(spec.executionProvenance ?? {}),
             startedAt: new Date().toISOString(),
             resources: structuredClone(requirements),
-            sessionPolicy: role.sessionPolicy ?? 'fresh',
+            sessionPolicy: spec.sessionPolicy ?? role.sessionPolicy ?? 'fresh',
           },
         }));
       } catch (error) {
@@ -521,7 +535,7 @@ export class V2Scheduler {
           taskKind: task.taskKind,
           scope: scopeOfTask(task),
           flowId: task.flowId ?? null,
-          sessionPolicy: role.sessionPolicy ?? 'fresh',
+          sessionPolicy: spec.sessionPolicy ?? role.sessionPolicy ?? 'fresh',
           attemptId,
           idempotencyKey,
         });

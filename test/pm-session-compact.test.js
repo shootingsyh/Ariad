@@ -43,7 +43,10 @@ test('pm persistent session under threshold does not compact', async () => {
 
 test('unguarded roles never compact through this guard', async () => {
   const session = fakeSession({ tokens: 990 });
-  assert.equal(await maybeCompactPmSessionBeforeRun(session, { role: 'tech_lead', sessionPolicy: 'persistent' }), false);
+  // tech_lead is guarded since the TL general agent runs a
+  // batch-persistent session (2026-12-19); a fresh TL session and
+  // other roles never compact through this guard.
+  assert.equal(await maybeCompactPmSessionBeforeRun(session, { role: 'tech_lead', sessionPolicy: 'fresh' }), false);
   assert.equal(await maybeCompactPmSessionBeforeRun(session, { role: 'developer', sessionPolicy: 'persistent' }), false);
   assert.equal(session.state.compactCalls, 0);
 });

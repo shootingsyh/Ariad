@@ -16,10 +16,9 @@ const ART_STAGES = Object.freeze({
   artist: 'ARTIST', art_reviewer: 'ART_REVIEW', project_debugger: 'DEBUG', pm: 'PM',
 });
 const PLAN_STAGES = Object.freeze({
-  tech_lead: 'PLAN', plan_validator: 'VALIDATE',
+  tech_lead: 'PLAN',
   pm: 'PM_REVIEW',
-  feature_planner: 'FEATURE_PLAN', milestone_planner: 'MILESTONE_PLAN',
-  interface_architect: 'INTERFACE_PLAN', project_debugger: 'DEBUG',
+  project_debugger: 'DEBUG',
 });
 
 export function roleExecutorBinding(task) {

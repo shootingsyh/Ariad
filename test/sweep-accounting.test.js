@@ -39,39 +39,19 @@ test('derivedSweepAccounting: empty diff accounts every base task as non-conflic
 
 const roleResult = (result) => [{ type: 'ROLE_RESULT', role: 'tech_lead', result }];
 const batchTasks = () => [
-  { id: 'planner:b:repair-2', projectId: 'p', input: { planningBatchId: 'b', purpose: 'PLANNER_REPAIR', round: 2 }, history: roleResult({ draftVersion: 47 }) },
-  { id: 'planner:b:decompose', projectId: 'p', input: { planningBatchId: 'b', purpose: 'PLANNER_DECOMPOSE' }, history: roleResult({ draftVersion: 1 }) },
-  { id: 'planner:b:dependencies', projectId: 'p', input: { planningBatchId: 'b', purpose: 'PLANNER_DEPENDENCIES' }, history: roleResult({}) },
-  { id: 'planner:b:repair-1', projectId: 'p', input: { planningBatchId: 'b', purpose: 'PLANNER_REPAIR', round: 1 }, history: [] },
-  { id: 'planner:other:decompose', projectId: 'p', input: { planningBatchId: 'other', purpose: 'PLANNER_DECOMPOSE' }, history: roleResult({}) },
+  { id: 'planner:b:tl', projectId: 'p', input: { planningBatchId: 'b', purpose: 'TL_PLANNING' }, history: roleResult({ draftVersion: 47 }) },
+  { id: 'planner:b:pm-review', projectId: 'p', input: { planningBatchId: 'b', purpose: 'PLANNER_PM_REVIEW' }, history: roleResult({}) },
+  { id: 'planner:other:tl', projectId: 'p', input: { planningBatchId: 'other', purpose: 'TL_PLANNING' }, history: roleResult({}) },
 ];
 
-test('authorshipResultsForBatch: flow order, authorship purposes only, latest result per task', () => {
+test('authorshipResultsForBatch: TL wake record only, latest result per task', () => {
   const store = { listAllTasks: () => batchTasks() };
   const out = authorshipResultsForBatch(store, { projectId: 'p', input: { planningBatchId: 'b' } });
-  assert.deepEqual(out.map(item => item.taskId), ['planner:b:decompose', 'planner:b:repair-2']);
+  assert.deepEqual(out.map(item => item.taskId), ['planner:b:tl']);
+  assert.equal(out[0].result.draftVersion, 47);
 });
 
-test('authorshipResultsForBatch: a gate repair on the validate task counts as the latest authorship result', () => {
-  const store = { listAllTasks: () => [
-    { id: 'planner:b:decompose', projectId: 'p', input: { planningBatchId: 'b', purpose: 'PLANNER_DECOMPOSE' }, history: roleResult({ draftVersion: 1 }) },
-    { id: 'planner:b:repair-3', projectId: 'p', input: { planningBatchId: 'b', purpose: 'PLANNER_REPAIR', round: 3 }, history: roleResult({ draftVersion: 50 }) },
-    { id: 'planner:b:final-validate', projectId: 'p', input: { planningBatchId: 'b', purpose: 'PLANNER_FINAL_VALIDATE' }, history: [] },
-  ] };
-  const validateTask = {
-    id: 'planner:b:final-validate',
-    projectId: 'p',
-    input: { planningBatchId: 'b', purpose: 'PLANNER_FINAL_VALIDATE' },
-    history: [
-      { type: 'ROLE_RESULT', role: 'plan_validator', result: { valid: false } },
-      { type: 'ROLE_RESULT', role: 'tech_lead', result: { draftVersion: 51 } },
-    ],
-  };
-  const out = authorshipResultsForBatch(store, validateTask);
-  assert.deepEqual(out.map(item => item.taskId), ['planner:b:decompose', 'planner:b:repair-3', 'planner:b:final-validate']);
-});
-
-test('authorshipResultsForBatch: no self-append for non-validate callers', () => {
+test('authorshipResultsForBatch: no authorship from non-TL callers or records', () => {
   const store = { listAllTasks: () => [] };
   const pmReviewTask = {
     id: 'planner:b:pm-review',
@@ -92,25 +72,7 @@ const storeOf = (tasks, requests = []) => ({
   listHumanDecisions: () => [],
 });
 
-test('plannerPrompt PLANNER_REPAIR: derived sweep note delivered, no authored accounting carried forward', () => {
-  const tasks = [
-    { id: 'planner:b:decompose', projectId: 'P', flowId: 'f', input: { planningBatchId: 'b', purpose: 'PLANNER_DECOMPOSE' }, history: roleResult({ draftVersion: 1 }) },
-    { id: 'planner:b:repair-1', projectId: 'P', flowId: 'f', input: { planningBatchId: 'b', purpose: 'PLANNER_REPAIR', round: 1 }, history: [] },
-  ];
-  const prompt = plannerPrompt({
-    store: storeOf(tasks, [{ batchId: 'b', request: { purpose: 'PM_PLAN_REVISION' } }]),
-    project: { id: 'P', spec: null, mode: 'NEW' },
-    artifactRoot: '/tmp',
-    task: { id: 'planner:b:repair-1', projectId: 'P', flowId: 'f', dependsOn: [], input: { planningBatchId: 'b', purpose: 'PLANNER_REPAIR', round: 1, requests: [] } },
-  });
-  assert.match(prompt, /SWEEP ACCOUNTING IS DERIVED, NOT AUTHORED/);
-  assert.ok(prompt.includes(SWEEP_ACCOUNTING_MANDATE));
-  assert.doesNotMatch(prompt, /previousSweepAccounting/);
-  assert.doesNotMatch(prompt, /MANDATORY FOR THIS BATCH/);
-  assert.doesNotMatch(prompt, /SWEEP_ACCOUNTING_INCOMPLETE/);
-});
-
-test('plannerPrompt PLANNER_DECOMPOSE: shared derived sweep note, humanDecisions payload, decision check', () => {
+test('plannerPrompt TL_PLANNING: derived sweep note, humanDecisions payload, decision check', () => {
   const decisionTask = { id: 'planner:b:pm-review', projectId: 'P', history: [{ type: 'HUMAN_DECISION', at: '2026-01-01T00:00:00Z', decision: 'Keep the support-pair scope as approved.' }] };
   const store = storeOf([decisionTask]);
   store.listHumanDecisions = () => [
@@ -120,9 +82,9 @@ test('plannerPrompt PLANNER_DECOMPOSE: shared derived sweep note, humanDecisions
     store,
     project: { id: 'P', spec: null, mode: 'NEW' },
     artifactRoot: '/tmp',
-    task: { id: 'planner:b:decompose', projectId: 'P', input: { purpose: 'PLANNER_DECOMPOSE', requests: [{ request: { purpose: 'PM_PLAN_REVISION', guidance: 'g', reason: 'r', rejectedDraftVersion: 3 } }] } },
+    task: { id: 'planner:b:tl', projectId: 'P', input: { purpose: 'TL_PLANNING', requests: [{ request: { purpose: 'PM_PLAN_REVISION', guidance: 'g', reason: 'r', rejectedDraftVersion: 3 } }] } },
   });
-  // The shared derived-accounting note (identical text in decompose and repair).
+  // The derived-accounting mandate.
   assert.match(prompt, /SWEEP ACCOUNTING IS DERIVED, NOT AUTHORED/);
   assert.doesNotMatch(prompt, /at the TOP LEVEL of the result/);
   // Project-wide human decisions reach the Tech Lead, as they reach the PM.

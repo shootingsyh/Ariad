@@ -10,8 +10,7 @@ const STATE_TO_STAGE = Object.freeze({
   ARTIST: 'artist', ART_REVIEW: 'art_reviewer', PM: 'pm',
   PLAN: 'tech_lead', VALIDATE: 'plan_validator',
   ANALYZE: 'tech_lead',
-  PM_REVIEW: 'pm', FEATURE_PLAN: 'feature_planner',
-  MILESTONE_PLAN: 'milestone_planner', INTERFACE_PLAN: 'interface_architect',
+  PM_REVIEW: 'pm',
 });
 
 const PLANNING_MACHINE_IDS = new Set(['plan-executor', 'sub-plan-executor']);
