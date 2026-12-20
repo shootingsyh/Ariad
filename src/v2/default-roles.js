@@ -422,6 +422,50 @@ export function createDefaultV2Roles({
             },
           };
         }
+        // Pure-implementation batches carry no pm-review (owner model
+        // 2026-12-19): the deterministic gate is the promotion point.
+        // Without this, a validated draft never lands and delivery
+        // never opens (wordcount experiment 2026-12-19).
+        if (task.input?.purpose === 'PLANNER_FINAL_VALIDATE' && result.outcome === 'PASS') {
+          const batchId = task.input?.planningBatchId;
+          const siblings = typeof store?.listTasksByScope === 'function'
+            ? (store.listTasksByScope(task.projectId, 'control') ?? [])
+            : [];
+          const hasPmReview = siblings.some(t => t.id !== task.id
+            && t.input?.planningBatchId === batchId
+            && t.input?.purpose === 'PLANNER_PM_REVIEW');
+          if (!hasPmReview) {
+            const proj = store.getProject(task.projectId);
+            let versionedStore = null;
+            try {
+              versionedStore = new VersionedStore(store.filePath ?? join(proj.workspace, '.ariad', 'state.db'));
+              if (versionedStore.getOpenDraft()) {
+                const landed = promoteVersionedDraft({
+                  versionedStore, approvedBy: 'plan_validator', workspace: proj.workspace,
+                  expectedDiffHash: result.result?.plan?.diffHash ?? null,
+                  uxReviewEnabled, artPipelineEnabled,
+                });
+                const fresh = store.getProject(task.projectId);
+                if (fresh && fresh.deliveryEnabled !== true) {
+                  store.updateProject(task.projectId, fresh.version, { deliveryEnabled: true });
+                }
+                return { state: 'DONE', transitionHistory: {
+                  type: 'VALIDATOR_PROMOTED_DRAFT', role: 'plan_validator',
+                  summary: 'Deterministic gate PASS promoted draft v' + landed.version + ' to prod (no pm-review in this batch) and opened delivery.',
+                  at: new Date().toISOString(),
+                } };
+              }
+            } catch (error) {
+              if (error?.code !== 'EMPTY_DIFF' && error?.code !== 'NO_OPEN_DRAFT') {
+                return { state: 'NEEDS_HUMAN', transitionHistory: {
+                  type: 'VALIDATOR_PROMOTION_BLOCKED', role: 'plan_validator',
+                  summary: 'Gate PASS but draft promotion failed: ' + error.message,
+                  at: new Date().toISOString(),
+                } };
+              }
+            } finally { versionedStore?.close(); }
+          }
+        }
         return { state: 'DONE' };
     },
     pm: ({ task, result }) => {
