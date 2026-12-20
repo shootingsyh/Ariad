@@ -59,9 +59,9 @@ export class AriadControlTools {
     return this.manager.setRoleModels(name, normalized);
   }
 
-  async create({ name, goal = null, roleModels, mode = 'NEW', sourcePath = null, features = null } = {}) {
+  async create({ name, goal = null, roleModels, sourcePath = null, features = null } = {}) {
     if (!name) throw new Error('project name is required');
-    const project = this.manager.create(name, { goal, roleModels, mode, sourcePath, features });
+    const project = this.manager.create(name, { goal, roleModels, sourcePath, features });
     const status = this.service.status(project.id);
     // Initialize-time provisioning for declared capabilities: a project
     // that declares features.comfyui gets its ComfyUI MCP registered and
@@ -74,9 +74,17 @@ export class AriadControlTools {
     return status;
   }
 
-  takeover({ name, sourcePath, goal = null, roleModels } = {}) {
-    if (!sourcePath) throw new Error('sourcePath is required for takeover');
-    return this.create({ name, sourcePath, goal, roleModels, mode: 'TAKEOVER' });
+  // The single planning entrance (owner, 2026-12-19): takeover /
+  // replan / iterate are one action; the path is determined from
+  // project state. A name that does not exist yet is created first
+  // (sourcePath adopts existing code as the workspace).
+  plan({ name, instruction, goal = null, sourcePath = null, roleModels = null, features = null } = {}) {
+    if (!name) throw new Error('project name is required');
+    if (!String(instruction ?? '').trim()) throw new Error('plan requires an instruction');
+    return this.service.createOperatorPlan(name, {
+      id: 'control-' + Date.now().toString(36),
+      instruction, goal, sourcePath, roleModels, features,
+    });
   }
 
   async adopt({ name, sourcePath, roleModels = null, features = null } = {}) {
@@ -159,7 +167,7 @@ export class AriadControlTools {
       case 'set_debug_hold': return this.setDebugHold(input.name, input.debugHold);
       case 'set_local_slots': return this.setLocalSlots(input.name, input.localSlots);
       case 'create': return this.create(input);
-      case 'takeover': return this.takeover(input);
+      case 'plan': return this.plan(input);
       case 'adopt': return this.adopt(input);
       case 'start': return this.start(input.name, { source: input.auditSource ?? 'unknown-client', requestId: input.requestId ?? null });
       case 'pause': return this.pause(input.name, { source: input.auditSource ?? 'unknown-client', requestId: input.requestId ?? null });

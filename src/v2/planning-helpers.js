@@ -2,6 +2,7 @@
  * plan resolution, frontier/iteration plumbing, failure counters.
  * Pure functions over (store, task) - no factory state. */
 import { ensureTakeoverReviewState } from './takeover-gate.js';
+import { planPathOfRequest } from './plan-entry.js';
 import { readFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 
@@ -95,14 +96,16 @@ export function planningBatchRequests(store, task) {
   return store.listPlanningRequests(task.projectId).filter(item => item.batchId === batchId);
 }
 
+// The one-time human review of a tree reverse-engineered from
+// existing code. Keyed on the batch's path (owner, 2026-12-19: the
+// entrance determines takeover from state, not a creation mode):
+// the batch must be a takeover-path plan and the review still owed.
 export function isTakeoverPlanningTask(store, task) {
   const project = ensureTakeoverReviewState(store, task.projectId);
-  return project.mode === 'TAKEOVER' && project.takeoverReviewRequired === true;
-}
-
-
-export function iterationRequest(store, task) {
-  return planningBatchRequests(store, task).find(item => item.request?.purpose === 'UPDATE_DELIVERY_PLAN') ?? null;
+  if (project.takeoverReviewRequired !== true) return false;
+  const requests = planningBatchRequests(store, task);
+  if (!requests.length) return project.mode === 'TAKEOVER';
+  return requests.some(item => planPathOfRequest(item.request) === 'takeover');
 }
 
 

@@ -5,6 +5,7 @@ import { buildTechLeadPrompt } from './tech-lead-prompt.js';
 import { join, resolve } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { planningBatchRequests } from './planning-helpers.js';
+import { planPathOfRequest } from './plan-entry.js';
 import { VersionedStore } from './versioned-store.js';
 import { derivedSweepAccounting } from './sweep-accounting.js';
 
@@ -173,13 +174,14 @@ export function plannerPrompt({ store, project, task, artifactRoot, artPipelineE
 
   if (purpose === 'TL_PLANNING') {
     const issueRequests = (task.input?.requests ?? []).filter(item => item?.request?.purpose === 'TRIAGE_AND_ASSIGN_ISSUE');
-    const replanRequests = (task.input?.requests ?? []).filter(item => item?.request?.purpose === 'LOCAL_REPLAN');
+    const planRequests = (task.input?.requests ?? []).filter(item => planPathOfRequest(item?.request));
+    const replanRequests = planRequests.filter(item => planPathOfRequest(item.request) === 'replan');
     const revisionRequests = (task.input?.requests ?? []).filter(item => item?.request?.purpose === 'PM_PLAN_REVISION');
-    const initialRequests = (task.input?.requests ?? []).filter(item => ['INITIAL_PLAN','UPDATE_DELIVERY_PLAN'].includes(item?.request?.purpose));
+    const initialRequests = planRequests.filter(item => ['takeover', 'iterate'].includes(planPathOfRequest(item.request)));
     return [
       buildTechLeadPrompt({ projectContext: context, schema: null }),
       initialRequests.length ? [
-        'SINGLE TL PASS (owner model 2026-12-19): author the WHOLE change set in this one pass - first the feature tree with user-perspective check lists and feature documents generated from the approved requirements (Supports line per feature document, FEATURES.md index), then the flat milestone task list claiming every check. No separate feature/dependencies/repair passes exist.',
+        'SINGLE TL PASS (owner model 2026-12-19): author the WHOLE change set in this one pass - first the feature tree with user-perspective check lists and feature documents generated from the approved requirements (Supports line per feature document, FEATURES.md index), then the flat milestone task list claiming every check. No separate feature/dependencies/repair passes exist. Follow each PLAN request guidance field for its path (takeover: build the tree, code-inferred checks marked source code-inferred with low confidence; iterate: fold new requirements into the existing tree and open a new milestone, finished work stays untouched).',
         'After planning, commit the planning documents: git add .ariad/docs and commit with a concise planning message, then push if a remote is configured. Never stage .ariad/state.db or runtime state.',
       ].join('\n\n') : null,
       artPipelineEnabled ? [
@@ -202,7 +204,7 @@ export function plannerPrompt({ store, project, task, artifactRoot, artPipelineE
         JSON.stringify({ issueRequests }, null, 2),
       ].join('\n\n') : null,
       replanRequests.length ? [
-        'LOCAL REPLAN (PROJECT-OWNER DECISION)',
+        'PLAN ENTRANCE - REPLAN PATH (PROJECT-OWNER DECISION)',
         'One or more planning requests are project-owner decisions to actualize as a bounded change to the current plan; each request carries its own guidance in its guidance field - follow it. Make the smallest correct change and leave every unrelated part of the plan untouched. A pre-existing task whose text conflicts with a decision in this batch is not unrelated: it belongs to the EXISTING TASK SWEEP below.',
         JSON.stringify({ replanRequests }, null, 2),
       ].join('\n\n') : null,

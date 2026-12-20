@@ -113,12 +113,11 @@ test('AriadService owns reconcile and pause/resume without OpenClaw', async () =
   }
 });
 
-test('iterated DB-first project start enqueues requirements authoring even in TAKEOVER mode', async () => {
+test('DB-first project start with no feature tree enqueues requirements authoring (takeover path)', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ariad-iter-start-'));
   const manager = new AriadProjectManager({ projectsRoot: root });
   const project = manager.create('iterated-project', {
     goal: 'Evolve the existing tool to its next version',
-    mode: 'TAKEOVER',
     roleModels: Object.fromEntries(ARIAD_MODEL_ROLES.map(role => [role, 'test/runtime'])),
   });
   const provider = new PydanticV2Provider(new PydanticRuntimeClient(), {
@@ -133,7 +132,7 @@ test('iterated DB-first project start enqueues requirements authoring even in TA
     const requests = store.listPlanningRequests(project.id);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].request.purpose, 'REQUIREMENTS_AUTHORING');
-    assert.equal(requests[0].context.iteration, true);
+    assert.equal(requests[0].context.planPath, 'takeover');
   } finally {
     await service.stop();
     fs.rmSync(root, { recursive: true, force: true });

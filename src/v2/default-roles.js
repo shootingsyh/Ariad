@@ -9,6 +9,7 @@ import { roleExecutorBinding } from './role-executor-binding.js';
 import { executorTransitionFromResult } from './role-executor-transition.js';
 import { completeTakeoverReview } from './takeover-gate.js';
 import { validatePlanDraft } from './plan-validation.js';
+import { PLAN_GUIDANCE } from './plan-entry.js';
 import { VersionedStore } from './versioned-store.js';
 import { promoteVersionedDraft } from './versioned-promotion.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
@@ -115,7 +116,7 @@ export function pmRevisionRoundsSinceAcceptance(store, projectId) {
   }).length;
 }
 
-import { pmEscalationHasQuestions, taskHasArtistFlow, flowTasks, latestRoleResult, failureCount, roleSealFailureCount, strategyEpoch, planningBatchRequests, isTakeoverPlanningTask, iterationRequest, debugHoldPending } from './planning-helpers.js';
+import { pmEscalationHasQuestions, taskHasArtistFlow, flowTasks, latestRoleResult, failureCount, roleSealFailureCount, strategyEpoch, planningBatchRequests, isTakeoverPlanningTask, debugHoldPending } from './planning-helpers.js';
 import { ARTIST_PROMPT, CODE_NAVIGATION_PROMPT, DEVELOPER_REUSE_PROMPT, REVIEWER_FRESH_EVIDENCE_PROMPT, deliveryRoleSuffix, plannerPrompt, planPayloadFromStore } from './role-prompts.js';
 export function createDefaultV2Roles({
   store,
@@ -447,17 +448,22 @@ export function createDefaultV2Roles({
           const ws = proj?.workspace;
           const approved = ws ? requirementsStatus(ws).approved : false;
           if (approved && result.outcome === 'PLAN_ACCEPTED') {
+            const authoringRequest = (task.input?.requests ?? [])[0]?.request ?? {};
             enqueuePlanning?.({
               request: {
-                purpose: 'INITIAL_PLAN',
-                instruction: proj?.goal || 'Replan the project for its new version from the approved requirements and the previous-generation inventory (.ariad/artifacts/inventory/, when present).',
+                purpose: 'PLAN',
+                path: authoringRequest.planPath ?? 'takeover',
+                requestedBy: 'project-owner',
+                instruction: authoringRequest.instruction || proj?.goal || 'Build the feature tree and milestone task list from the approved requirements and the existing code.',
+                guidance: PLAN_GUIDANCE[authoringRequest.planPath ?? 'takeover'],
+                existingCode: authoringRequest.existingCode === true,
               },
             });
             return {
               state: 'DONE',
               transitionHistory: {
                 type: 'REQUIREMENTS_FINALIZED', role: 'pm',
-                summary: 'Requirements document is human-approved; version planning (INITIAL_PLAN) has been enqueued to proceed from it.',
+                summary: 'Requirements document is human-approved; the PLAN request (takeover path) has been enqueued to proceed from it.',
                 at: new Date().toISOString(),
               },
             };
@@ -648,7 +654,7 @@ export function createDefaultV2Roles({
               // Owner-directed exception (owner brief, 2026-12-03): the
               // empty close below is for batches where an empty outcome
               // is a legitimate answer. A batch carrying the owner's
-              // own LOCAL_REPLAN instruction is different - twice (SRPG
+              // own plan instruction is different - twice (SRPG
               // draft v540/v543) such a batch's draft was repaired back
               // to prod-identical inside the planning loop and closed
               // EMPTY_DIFF, and the owner's instruction vanished
@@ -659,7 +665,7 @@ export function createDefaultV2Roles({
               const emptyBatchOwnerInstructions = (typeof store?.listPlanningRequests === 'function'
                 ? planningBatchRequests(store, task)
                 : [])
-                .filter(item => item.request?.purpose === 'LOCAL_REPLAN')
+                .filter(item => ['PLAN', 'LOCAL_REPLAN'].includes(item.request?.purpose))
                 .map(item => item.request?.instruction ?? null)
                 .filter(Boolean);
               if (emptyBatchOwnerInstructions.length) {
@@ -1500,7 +1506,7 @@ export function createDefaultV2Roles({
           const humanDecision = [...(task.history ?? [])].reverse()
             .find(entry => entry?.type === 'HUMAN_DECISION') ?? null;
           const prompt = [
-            'You are Ariad\'s PM handling the requirements side of a LOCAL REPLAN. Classify the batch first: a REQUIREMENTS change (product behavior changes - feature tree and checks will move) or a pure IMPLEMENTATION change (same behavior, only the current milestone task list moves). State the classification in your result (result.replanKind). Planning proceeds only from requirements that stand in their final, human-approved form.',
+            'You are Ariad\'s PM handling the requirements side of a plan-entrance batch (replan or iterate path). Classify the batch first: a REQUIREMENTS change (product behavior changes - feature tree and checks will move) or a pure IMPLEMENTATION change (same behavior, only the current milestone task list moves). State the classification in your result (result.replanKind). Planning proceeds only from requirements that stand in their final, human-approved form.',
             'Judge from the payload (requests, requirementsStatus, humanDecision), not from memory of earlier sessions: this session is shared across tasks, and the payload is the current record.',
             'Read the project-owner decisions in the payload requests. Decide whether any of them mandates a change to the wording of .ariad/docs/REQUIREMENTS.md.',
             'If one does: revise the document in place with the smallest edit that carries the decision - keep its structure and every settled statement that still stands, and keep the document high-level. Then submit NEEDS_HUMAN with result.questions asking the human to review the edited .ariad/docs/REQUIREMENTS.md and approve it (ariad project approve-requirements ' + project.id + '). Never submit PLAN_ACCEPTED for a wording change the human has not yet approved.',
@@ -1582,7 +1588,6 @@ export function createDefaultV2Roles({
           } finally { draftDb.close(); }
         } catch { validation = null; }
         const takeover = isTakeoverPlanningTask(store, task);
-        const iteration = iterationRequest(store, task);
         // Inherited review context: a fresh per-review session must not
         // lose the record. Assemble, from the store, (a) the previous
         // review round's verdict and guidance - as a checklist to verify
@@ -1616,7 +1621,7 @@ export function createDefaultV2Roles({
         }
         // Review trail: the PM must see what the batch went through,
         // not only the final draft - each repair round's summary and
-        // any owner instruction (LOCAL_REPLAN) the batch carries, so
+        // any owner instruction (PLAN request) the batch carries, so
         // a draft that was repaired away from the owner's instruction
         // is visible as exactly that.
         let reviewTrail = [];
@@ -1638,7 +1643,7 @@ export function createDefaultV2Roles({
             })
             .filter(Boolean);
           ownerInstructions = planningBatchRequests(store, task)
-            .filter(item => item.request?.purpose === 'LOCAL_REPLAN')
+            .filter(item => ['PLAN', 'LOCAL_REPLAN'].includes(item.request?.purpose))
             .map(item => item.request?.instruction ?? null)
             .filter(Boolean);
         } catch {
@@ -1674,13 +1679,13 @@ export function createDefaultV2Roles({
           'For takeover, compare the known authoritative roadmap/docs and the logical tree against the milestone list. Do not accept if known later major scope is missing from milestones, or if the milestone list contains placeholder/unused/TBD entries instead of real checkpoints.',
           'If this is a game project, do not accept a plan whose completion evidence only shows that maps/levels were launched, traversed, or exercised. The product-level E2E must begin from a normal player entry/start state and play through the required progression to an actual win/clear; directly opening the final level or injecting progression state is not a valid full playthrough. Ariad must know how to execute that successful path autonomously without relying on external human players unless the user explicitly requested a human study.',
           takeover
-            ? 'This is an existing project (takeover and iteration are one procedure) whose required human review is still pending. Verify that the reconstruction is coherent, reuse-first, explains uncertainty, and is ready to show the human. Do not treat historical tests/reviews as current evidence. If the human has already supplied a HUMAN_DECISION in task history, incorporate it explicitly.'
-            : project.mode === 'TAKEOVER'
-              ? 'This is an existing project (takeover and iteration are one procedure), and the one-time human takeover review has already been satisfied durably at the project level. Do NOT request another takeover/delivery authorization merely because this technical replan changes tasks or scope. If the validated plan preserves user intent and introduces no genuinely new product decision, return PLAN_ACCEPTED and keep normal delivery authorized.'
+            ? 'This batch is on the takeover path: the feature tree was reverse-engineered from existing code and the one-time human review is still pending. Verify that the reconstruction is coherent, reuse-first, explains uncertainty, and is ready to show the human; checks marked source code-inferred describe behavior the code happens to have, not required behavior - flag any that look wrong as requirements. Do not treat historical tests/reviews as current evidence. If the human has already supplied a HUMAN_DECISION in task history, incorporate it explicitly.'
+            : project.takeoverReviewRequired === false && project.mode === 'TAKEOVER'
+              ? 'This is an existing project, and the one-time human takeover review has already been satisfied durably at the project level. Do NOT request another takeover/delivery authorization merely because this plan changes tasks or scope. If the validated plan preserves user intent and introduces no genuinely new product decision, return PLAN_ACCEPTED and keep normal delivery authorized.'
               : null,
           'HUMAN DECISIONS ARE AUTHORITATIVE: the payload humanDecision field carries the human\'s answer to a parked review (a debug hold or another human gate), when one exists. Follow it exactly. If it asks for any change or correction to the plan, return PLAN_REVISION_REQUIRED and carry the requested changes verbatim in result.guidance - never re-accept the unchanged plan over a correction. Accept the plan only when the decision unconditionally approves or releases it, or when no decision is present and the plan merits acceptance on its own.',
           'INHERITED CONTEXT: the payload carries priorReview (the previous review round\'s verdict and guidance) and humanDecisions (every human decision recorded on this project\'s tasks). You review in a fresh session by design: judge the CURRENT draft in the payload, not any earlier draft. Treat priorReview strictly as a checklist to verify against the current draft text - an objection whose demanded text is present in the current draft is resolved; never re-demand it. Human decisions are authoritative instructions whenever they were given, not only the decision attached to this task.',
-          'REVIEW TRAIL AND OWNER INSTRUCTIONS: the payload reviewTrail lists each repair round\'s summary for this batch, and ownerInstructions quotes any owner instruction (LOCAL_REPLAN) the batch carries. Judge the final diff against both. If the diff drops, reverses, or hollows out an element an owner instruction demanded, do not accept it away: return NEEDS_HUMAN with the conflict stated in result.questions, or PLAN_REVISION_REQUIRED naming the missing element.',
+          'REVIEW TRAIL AND OWNER INSTRUCTIONS: the payload reviewTrail lists each repair round\'s summary for this batch, and ownerInstructions quotes any owner instruction (PLAN request) the batch carries. Judge the final diff against both. If the diff drops, reverses, or hollows out an element an owner instruction demanded, do not accept it away: return NEEDS_HUMAN with the conflict stated in result.questions, or PLAN_REVISION_REQUIRED naming the missing element.',
           'Submit the PM decision through the provider\'s structured role-result mechanism when available. Use outcome PLAN_ACCEPTED|PLAN_REVISION_REQUIRED|NEEDS_HUMAN with result.reason, result.startDelivery, optional result.guidance, and result.questions. For PLAN_ACCEPTED, result.approvedDiffHash must carry the payload planDiff.diffHash verbatim - your acceptance approves that exact diff, and an empty planDiff cannot be accepted for a batch whose purpose is to change the plan. Use NEEDS_HUMAN only when the requirements/goal themselves are the problem (unclear, contradictory, infeasible, or missing a decision only the requirements owner can make); it is honored only with concrete questions in result.questions - a question-less NEEDS_HUMAN is rejected and treated as a revision request. For any plan problem, use PLAN_REVISION_REQUIRED. Terminal prose or JSON is NOT a result; if you do not submit through the structured mechanism, the attempt fails.',
           'Delivery has a durable gate. Tech Lead/validator can never start delivery. For PLAN_ACCEPTED, set result.startDelivery=true only when you explicitly authorize delivery to begin or resume now. Set it false to keep delivery gated. For an existing project whose required human review/requirements approval has not been recorded, delivery must remain gated until it has been; only a later PM review may explicitly start it.',
           'REVISION ROUND CAP: revision rounds are capped per draft lineage (5); a further rejection after the cap parks the plan for a human decision instead of spawning another replan. Write guidance that can settle the plan in one round - complete, clause-level, and final - rather than guidance that spends rounds.',

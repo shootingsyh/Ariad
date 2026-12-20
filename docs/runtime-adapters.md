@@ -154,7 +154,7 @@ It supports:
 ```text
 list / status
 models / set_role_models
-create / takeover / adopt
+create / plan / adopt
 start / pause / resume / stop
 ```
 

@@ -485,6 +485,21 @@ export class VersionedStore {
             errors.push(`contract ${id}: checks[${i}] requires {id, text}`);
           } else if (seen.has(c.id)) errors.push(`contract ${id}: duplicate check id ${c.id}`);
           else seen.add(c.id);
+          // Check provenance (owner, 2026-12-19): a check may carry
+          // where it came from - "requirements" (approved document)
+          // or "code-inferred" (reverse-engineered from existing
+          // code on the takeover path, confidence low). The marker
+          // rides the diff so reviewers can tell required behavior
+          // from behavior the code merely happens to have.
+          if (c && c.source != null && !['requirements', 'code-inferred'].includes(c.source)) {
+            errors.push(`contract ${id}: checks[${i}].source must be requirements|code-inferred`);
+          }
+          if (c && c.confidence != null && !['low', 'medium', 'high'].includes(c.confidence)) {
+            errors.push(`contract ${id}: checks[${i}].confidence must be low|medium|high`);
+          }
+          if (c && c.source === 'code-inferred' && c.confidence !== 'low') {
+            errors.push(`contract ${id}: checks[${i}] is code-inferred and must carry confidence "low"`);
+          }
         });
       }
     }
@@ -515,7 +530,7 @@ export class VersionedStore {
     return contracts.filter(c => (c.nodeType ?? c.kind) === 'feature').map(c => {
       const cid = c.id ?? c.nodeId;
       const done = doneChecks.get(cid) ?? new Set();
-      const checks = (c.checks ?? []).map(ch => ({ id: ch.id, text: ch.text, done: done.has(ch.id) }));
+      const checks = (c.checks ?? []).map(ch => ({ id: ch.id, text: ch.text, ...(ch.source ? { source: ch.source } : {}), ...(ch.confidence ? { confidence: ch.confidence } : {}), done: done.has(ch.id) }));
       return { featureId: cid, checks, complete: checks.length > 0 && checks.every(ch => ch.done) };
     });
   }

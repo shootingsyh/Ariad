@@ -1,4 +1,5 @@
 import { TASK_KINDS } from './control-task-policy.js';
+import { planPathsOfRequests } from './plan-entry.js';
 
 function taskId(batchId, name) {
   return `planner:${batchId}:${name}`;
@@ -11,9 +12,9 @@ function taskId(batchId, name) {
 // requests themselves are the wake source; the batch carries at most
 // three phase records and NO dependsOn chain:
 //
-//   [requirements-delta (pm, LOCAL_REPLAN only)]
+//   [requirements-delta (pm, replan/iterate paths)]
 //   tl (tech_lead general agent wake record)
-//   [pm-review (pm, requirements-changing batches only)]
+//   [pm-review (pm, takeover/iterate paths)]
 //
 // The TL record is an internal wake record, not delivery work: it is
 // control-scope, never appears in the delivery task list, and exists
@@ -23,26 +24,33 @@ function taskId(batchId, name) {
 // task system to save one row. Phase order is enforced by the
 // scheduler via plannerPhaseReady below, not by dependsOn edges.
 //
-// The TL produces the whole change set in one pass - feature tree
-// delta (requirements change) plus the flat milestone task list - as
-// a structured DB draft diff via ariad_tree_patch. On submission the
-// system runs the deterministic validation gate inline in the same
-// result transition (validatePlanDraft): PASS promotes immediately
-// (or hands to pm-review where requirements change), FAIL returns
-// the exact errors to the same TL session for a bounded repair.
-// PM keeps only the requirements side: authoring, local-replan
-// classification, and review of requirements-changing plans. A pure
-// implementation change never touches PM.
-export const FEATURE_PASS_REQUEST_PURPOSES = ['INITIAL_PLAN', 'UPDATE_DELIVERY_PLAN'];
-
+// One entrance, three paths (owner, 2026-12-19; plan-entry.js): the
+// batch shape follows the path the system determined from state.
+//   takeover - TL builds tree+checks+milestones, PM reviews the diff
+//     (and the one-time human takeover gate parks there when the tree
+//     was reverse-engineered from existing code). Requirements
+//     authoring, when the document is not yet approved, runs as its
+//     own preceding batch (see enqueuePlan).
+//   replan - PM first classifies requirements vs implementation
+//     change and settles any requirements wording (with human
+//     approval); the TL diff then promotes inline on gate PASS - a
+//     pure implementation change never touches PM review, and a
+//     requirements change was already gated at the delta.
+//   iterate - PM delta folds the new requirements in, TL opens the
+//     new milestone, PM reviews the diff before promotion.
+// PM keeps only the requirements side: authoring, classification, and
+// review of tree-building / new-milestone plans.
 export function usesFeaturePassFlow(requests) {
-  return (requests ?? []).some(item => FEATURE_PASS_REQUEST_PURPOSES.includes(item?.request?.purpose));
+  const paths = planPathsOfRequests(requests);
+  return paths.has('takeover') || paths.has('iterate');
 }
 
 export function plannerFlowTasks(batchId, requests) {
-  // Requirements-first flow (design 2026-10-31): a versioned iteration
-  // whose requirements document is not yet human-approved starts with
-  // a single PM authoring task, not a decomposition.
+  // Requirements-first flow (design 2026-10-31): a project whose
+  // requirements document is not yet human-approved starts with a
+  // single PM authoring task, not a decomposition. On approval the
+  // PM transition enqueues the PLAN request that continues the same
+  // entrance.
   if (requests.length === 1 && requests[0]?.request?.purpose === 'REQUIREMENTS_AUTHORING') {
     return [
       { id: taskId(batchId, 'requirements'), stage: 'pm', input: {
@@ -52,17 +60,14 @@ export function plannerFlowTasks(batchId, requests) {
     ];
   }
 
-  const featurePass = usesFeaturePassFlow(requests);
-  const hasLocalReplan = requests.some(item => item?.request?.purpose === 'LOCAL_REPLAN');
+  const paths = planPathsOfRequests(requests);
+  const needsRequirementsDelta = paths.has('replan') || paths.has('iterate');
   // PM review also closes a PM-revision batch: without it the revised
   // draft validates but never promotes (wordcount experiment 2026-12-19).
   const isPmRevision = requests.some(item => item?.request?.purpose === 'PM_PLAN_REVISION');
 
   const tasks = [];
-  if (hasLocalReplan) {
-    // PM first: classify requirements vs implementation change and
-    // settle any requirements wording (with human approval) before
-    // the Tech Lead plans from it.
+  if (needsRequirementsDelta) {
     tasks.push({
       id: taskId(batchId, 'requirements-delta'),
       stage: 'pm',
@@ -82,7 +87,7 @@ export function plannerFlowTasks(batchId, requests) {
       requests: structuredClone(requests),
     },
   });
-  if (featurePass || isPmRevision) {
+  if (usesFeaturePassFlow(requests) || isPmRevision) {
     tasks.push({
       id: taskId(batchId, 'pm-review'),
       stage: 'pm',

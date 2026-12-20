@@ -225,6 +225,7 @@ test('AriadControlTools delegates lifecycle actions to manager and service', asy
     async ensurePaused(name) { calls.push(['pause', name]); return { id: name, desiredState: 'PAUSED' }; },
     async ensureResumed(name) { calls.push(['resume', name]); return { id: name, desiredState: 'RUNNING' }; },
     async ensureStopped(name) { calls.push(['stop', name]); return { id: name, desiredState: 'STOPPED' }; },
+    createOperatorPlan(name, options) { calls.push(['plan', name, options]); return { projectId: name, path: 'takeover' }; },
   };
   const tools = new AriadControlTools({ manager, service });
 
@@ -235,9 +236,10 @@ test('AriadControlTools delegates lifecycle actions to manager and service', asy
   assert.equal(models.missingRoles.includes('pm'), true);
   await tools.execute('set_role_models', { name: 'P', roleModels: { pm: 'openai-codex/gpt-5.6-sol' } });
   assert.equal(calls[0][0], 'set_role_models');
-  tools.takeover({ name: 'take', sourcePath: '/repo', roleModels: { developer: 'x/y' } });
-  assert.equal(calls[1][0], 'create');
-  assert.equal(calls[1][2].mode, 'TAKEOVER');
+  const planned = await tools.execute('plan', { name: 'take', instruction: 'take over /repo', sourcePath: '/repo', roleModels: { developer: 'x/y' } });
+  assert.equal(planned.path, 'takeover');
+  assert.equal(calls[1][0], 'plan');
+  assert.equal(calls[1][2].sourcePath, '/repo');
   await tools.execute('start', { name: 'P' });
   await tools.execute('pause', { name: 'P' });
   await tools.execute('soft_stop', { name: 'P' });
@@ -291,7 +293,7 @@ test('control MCP exposes external Ariad project management tool', async () => {
     assert.equal(response.result.tools[0].name, 'ariad_project');
     assert.deepEqual(
       response.result.tools[0].inputSchema.properties.action.enum,
-      ['list', 'status', 'models', 'set_role_models', 'create', 'takeover', 'adopt', 'start', 'pause', 'soft_stop', 'resume', 'stop', 'open_issue', 'list_issues', 'interfaces'],
+      ['list', 'status', 'models', 'set_role_models', 'create', 'plan', 'adopt', 'start', 'pause', 'soft_stop', 'resume', 'stop', 'open_issue', 'list_issues', 'interfaces'],
     );
 
     child.stdin.write(JSON.stringify({

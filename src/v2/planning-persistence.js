@@ -7,8 +7,8 @@ import { acceptanceCriterionIds, normalizeAcceptanceCriteria } from './acceptanc
 // and the planning state must live in the project's git repository.
 // The live store file itself stays git-ignored (it is rewritten
 // constantly and carries WAL sidecars), so at every planning milestone
-// - draft promotion, planning/replan batch acceptance (which promotes),
-// and begin-iteration - the system persists:
+// - draft promotion and planning batch acceptance (which promotes) -
+// the system persists:
 //   1. a consistent snapshot of the live store (VACUUM INTO) under
 //      .ariad/snapshots/state-<node>-<timestamp>.db (git-tracked), and
 //   2. a readable export of the prod spec tree (versions / tasks /

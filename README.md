@@ -104,13 +104,15 @@ status
 models
 set_role_models
 create
-takeover
+plan
 adopt
 start
 pause
 resume
 stop
 ```
+
+`plan` is the single planning entrance: takeover / replan / iterate are one action and the system picks the path from project state (no feature tree: takeover - a new name is created first, `sourcePath` adopts existing code; tree with the current milestone not terminal: replan; tree with every delivery task terminal: iterate). The CLI equivalent is `ariad project plan <name> <instruction>`.
 
 The MCP process owns the live standalone service while it is running. Lifecycle actions reuse Ariad's existing project manager and scheduler rather than duplicating state logic.
 

@@ -15,6 +15,8 @@ import { FunctionProvider } from '../v2/function-provider.js';
 import { ExternalProvider, isExternalModelRef } from '../v2/external-provider.js';
 import { createDefaultV2Roles } from '../v2/default-roles.js';
 import { ensureTakeoverReviewState } from '../v2/takeover-gate.js';
+import { determinePlanPath, PLAN_GUIDANCE } from '../v2/plan-entry.js';
+import { requirementsStatus } from '../v2/project-docs.js';
 import { applyTaskEvent } from '../v2/state-machine.js';
 import { TASK_KINDS, openDiagnosisGate, scopeOfTask } from '../v2/control-task-policy.js';
 import { diagnosisTaskView } from '../v2/system-block-diagnosis.js';
@@ -29,20 +31,6 @@ import { CURRENT_STORAGE_VERSION } from '../v2/schema-version.js';
  * primitive role run, while SQLite, scheduling, transitions and result
  * persistence remain in Ariad.
  */
-// Local replan (owner decision, 2026-11-02): the operator entrance that
-// actualizes an owner decision (for example the conclusion of a read-only
-// analyze) as a bounded change to the current plan. Unlike begin-iteration
-// it never stops or archives the project; unlike analyze it is not
-// read-only - it enqueues a planning request that the Tech Lead consumes
-// in the next planning batch under the boundary in LOCAL_REPLAN_GUIDANCE.
-export const LOCAL_REPLAN_GUIDANCE = [
-  'Actualize this project-owner decision as a LOCAL replan: the smallest correct change to the current plan.',
-  'You may amend not-yet-started features and tasks, add bounded new tasks, and remove not-yet-started tasks (a task removed from the spec is obsoleted at promotion).',
-  'Never modify, remove, or re-run DONE work or work in flight (WORKING / RESULT_READY); executed-work protection at promotion is a backstop, not permission to try.',
-  'Do not stop the project, archive its store, or start a new iteration.',
-  'If the decision mandates a change to REQUIREMENTS.md wording, the PM revises the document and obtains owner approval of the new hash before decomposition (the batch opens with that PM task); do not edit the document yourself, and do not plan against unapproved text.',
-].join(' ');
-
 export class StandaloneProjectRuntime {
   constructor({
     project,
@@ -277,20 +265,68 @@ export class StandaloneProjectRuntime {
     return created;
   }
 
-  enqueueLocalReplan({ id, instruction } = {}) {
-    if (!String(instruction ?? '').trim()) throw new Error('LOCAL_REPLAN_REQUIRES_INSTRUCTION');
-    const requestId = `${this.projectId}:local-replan:${id ?? Date.now()}:${++this.requestSequence}`;
-    return this.store.enqueuePlanningRequest({
+  // The single planning entrance (owner, 2026-12-19; plan-entry.js):
+  // begin-iteration / replan / takeover merged. The path is chosen
+  // deterministically from state - no feature tree: takeover; tree
+  // with the current milestone not terminal: replan; tree with every
+  // delivery task terminal: iterate - and one PLAN request carrying
+  // that path is enqueued for the next planning batch. The entrance
+  // itself starts no work and creates no tasks; it never stops or
+  // archives the project.
+  //
+  // Requirements first on the takeover path: building a tree from
+  // unapproved requirements deadlocks at the validation gate, so when
+  // the document is not human-approved the entrance enqueues the PM
+  // authoring stage instead, carrying the instruction; the PM
+  // transition enqueues the PLAN request once approval stands.
+  enqueuePlan({ id, instruction } = {}) {
+    if (!String(instruction ?? '').trim()) throw new Error('PLAN_REQUIRES_INSTRUCTION');
+    const determined = determinePlanPath({
+      store: this.store, projectId: this.projectId, workspace: this.project.workspace,
+    });
+    const { path } = determined;
+    if (path === 'takeover' && determined.existingCode) {
+      // A tree reverse-engineered from existing code parks once for
+      // the human at PM review (the old takeover gate, now keyed on
+      // the path instead of a creation mode).
+      const record = this.store.getProject(this.projectId);
+      if (record && record.takeoverReviewRequired !== true) {
+        try {
+          this.store.updateProject(this.projectId, record.version, { takeoverReviewRequired: true });
+        } catch { /* a failed flag write degrades to PM review alone */ }
+      }
+    }
+    if (path === 'takeover' && !requirementsStatus(this.project.workspace).approved) {
+      const requestId = `${this.projectId}:requirements:${id ?? Date.now()}:${++this.requestSequence}`;
+      const enqueued = this.store.enqueuePlanningRequest({
+        id: requestId,
+        projectId: this.projectId,
+        request: {
+          purpose: 'REQUIREMENTS_AUTHORING',
+          requestedBy: 'project-owner',
+          instruction,
+          planPath: path,
+          existingCode: determined.existingCode,
+        },
+        context: { sourceKind: 'project-owner-decision', planPath: path },
+      });
+      return { ...enqueued, path, stage: 'requirements-authoring', determined };
+    }
+    const requestId = `${this.projectId}:plan:${id ?? Date.now()}:${++this.requestSequence}`;
+    const enqueued = this.store.enqueuePlanningRequest({
       id: requestId,
       projectId: this.projectId,
       request: {
-        purpose: 'LOCAL_REPLAN',
+        purpose: 'PLAN',
+        path,
         requestedBy: 'project-owner',
         instruction,
-        guidance: LOCAL_REPLAN_GUIDANCE,
+        guidance: PLAN_GUIDANCE[path],
+        existingCode: determined.existingCode,
       },
-      context: { sourceKind: 'project-owner-decision' },
+      context: { sourceKind: 'project-owner-decision', planPath: path },
     });
+    return { ...enqueued, path, stage: 'planning', determined };
   }
 
   async tick({ schedule = true, adhocOnly = false, pauseDelivery = false } = {}) {

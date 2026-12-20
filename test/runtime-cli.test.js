@@ -41,30 +41,17 @@ test('standalone project root is always the default', () => {
   }
 });
 
-// Regression (2026-10-31): runAriadCli's begin-iteration branch used a
-// `dbFile` variable its own parse destructure never bound, so the CLI
-// command died with "dbFile is not defined" while library tests passed.
-test('ariad project begin-iteration runs through the CLI entry', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ariad-cli-bi-'));
-  try {
-    const projectsRoot = path.join(root, 'projects');
-    const workspace = path.join(root, 'ws');
-    fs.mkdirSync(path.join(workspace, '.ariad'), { recursive: true });
-    fs.mkdirSync(path.join(projectsRoot, 'demo'), { recursive: true });
-    fs.writeFileSync(path.join(projectsRoot, 'demo', 'project-ref.json'),
-      `${JSON.stringify({ id: 'demo', workspace }, null, 2)}\n`);
-    fs.writeFileSync(path.join(workspace, '.ariad', 'project.json'),
-      `${JSON.stringify({ id: 'demo', workspace, desiredState: 'STOPPED', executionState: 'SUCCEEDED' }, null, 2)}\n`);
-    const store = new SQLiteV2Store(path.join(workspace, '.ariad', 'state.db'));
-    store.createProject({ id: 'demo', workspace, executionState: 'IDLE', activeVersion: 1, mode: 'TAKEOVER' });
-    store.db.close();
-    const result = runAriadCli(['project', 'begin-iteration', 'demo', '--projects-root', projectsRoot]);
-    assert.equal(result.action, 'begin-iteration');
-    assert.equal(result.iteration.project, 'demo');
-    assert.ok(fs.existsSync(path.join(workspace, '.ariad', 'state.db')));
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+// The three retired entrances (begin-iteration / replan / takeover)
+// are gone (owner, 2026-12-19): plan is the single planning entrance
+// and parses its instruction plus creation flags.
+test('ariad project plan parses; retired entrances are unknown actions', async () => {
+  const { parseCliArgs } = await import('../src/runtime/cli.js');
+  const parsed = parseCliArgs(['project', 'plan', 'demo', 'add a --json flag', '--source-path', '/tmp/code']);
+  assert.equal(parsed.action, 'plan');
+  assert.equal(parsed.name, 'demo');
+  assert.equal(parsed.planInstruction, 'add a --json flag');
+  assert.equal(parsed.sourcePath, '/tmp/code');
+  assert.throws(() => runAriadCli(['project', 'begin-iteration', 'demo']), /plan is the single planning entrance/);
 });
 
 test('configuration setters parse their positional value (set-local-slots and boolean setters)', async () => {

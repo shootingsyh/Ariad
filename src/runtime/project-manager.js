@@ -83,9 +83,13 @@ export class AriadProjectManager {
     return { ...p, adopted: false };
   }
 
-  create(name, { goal = null, mode = null, sourcePath = null, roleModels = null, frontdeskBinding = null, projectAgent = undefined, features = null } = {}) {
-    const effectiveMode = mode ?? (sourcePath ? 'TAKEOVER' : 'NEW');
-    if (!['NEW', 'TAKEOVER'].includes(effectiveMode)) throw new Error(`invalid project mode: ${effectiveMode}`);
+  create(name, { goal = null, sourcePath = null, roleModels = null, frontdeskBinding = null, projectAgent = undefined, features = null } = {}) {
+    // No creation mode to choose (owner, 2026-12-19): whether a
+    // project is a takeover is a fact about its state (existing code,
+    // no feature tree), determined by the planning entrance, not a
+    // flag the operator picks. `mode` survives in the manifest only
+    // as a record of origin.
+    const effectiveMode = sourcePath ? 'TAKEOVER' : 'NEW';
     const artistOn = features?.artist?.enabled !== false;
     const comfyuiOn = features?.comfyui?.enabled === true;
     const completeRoleModels = requireCompleteRoleModels(roleModels ?? {}, {
@@ -162,7 +166,6 @@ export class AriadProjectManager {
     if (!exists) {
       if (!sourcePath) throw new Error('sourcePath is required for adoption');
       return this.create(name, {
-        mode: 'TAKEOVER',
         sourcePath,
         roleModels,
         features,

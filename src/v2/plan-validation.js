@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { validatePlanAutonomy } from './autonomy.js';
 import { evaluateIssueAssignment } from './issue-assignment.js';
 import { planningBatchRequests } from './planning-helpers.js';
+import { planPathOfRequest } from './plan-entry.js';
 import { docsRegimeAdopted, requirementsStatus } from './project-docs.js';
 import { authorshipResultsForBatch } from './sweep-accounting.js';
 import { VersionedStore } from './versioned-store.js';
@@ -113,6 +114,33 @@ export function validatePlanDraft({ store, task, project: validatorProject, uxRe
       };
     }
     const draftErrors = draftStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled, requireCheckCoverage: true });
+    // Takeover provenance gate (owner, 2026-12-19): a tree built on
+    // the takeover path must say where every check came from, in the
+    // diff itself. An unmarked check would read as required behavior
+    // when it may only be behavior the existing code happens to have.
+    const batchRequestsForProvenance = planningBatchRequests(store, task);
+    const provenancePaths = new Set(batchRequestsForProvenance.map(item => planPathOfRequest(item.request)));
+    if (provenancePaths.has('takeover') || provenancePaths.has('iterate')) {
+      // On iterate only NEW checks are held to the marker: the
+      // completed baseline tree predates provenance and stays as-is.
+      const prodCheckKeys = new Set();
+      if (!provenancePaths.has('takeover')) {
+        const prodVersion = draftStore.getProdVersion();
+        if (prodVersion != null) {
+          for (const contract of draftStore.listSpecContracts(prodVersion)) {
+            for (const check of contract.checks ?? []) prodCheckKeys.add(`${contract.id}:${check.id}`);
+          }
+        }
+      }
+      for (const contract of draftContracts) {
+        if ((contract.nodeType ?? contract.kind) !== 'feature') continue;
+        for (const check of contract.checks ?? []) {
+          if (!check.source && !prodCheckKeys.has(`${contract.id}:${check.id}`)) {
+            draftErrors.push(`contract ${contract.id}: check ${check.id} has no source marker - new checks on the takeover/iterate path must declare source requirements|code-inferred (code-inferred also confidence "low")`);
+          }
+        }
+      }
+    }
     if (draftErrors.length) {
       return {
         outcome: 'NOT_PASS',

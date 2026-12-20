@@ -329,9 +329,11 @@ export async function serveAriad(root) {
             value = service.createOperatorAnalysis(input.name, {
               id: input.id, instruction: input.instruction,
             });
-          } else if (input.action === 'operator_replan') {
-            value = service.createOperatorReplan(input.name, {
+          } else if (input.action === 'operator_plan') {
+            value = service.createOperatorPlan(input.name, {
               id: input.id, instruction: input.instruction,
+              goal: input.goal ?? null, sourcePath: input.sourcePath ?? null,
+              roleModels: input.roleModels ?? null, features: input.features ?? null,
             });
           } else if (input.action === 'daemon_shutdown') {
             const active = manager.list().filter(p => p.desiredState === 'RUNNING');

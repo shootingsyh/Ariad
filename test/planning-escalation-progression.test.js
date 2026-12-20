@@ -174,7 +174,7 @@ test('PM requirements stage parks for human review with questions', () => {
   assert.deepEqual(out.transitionHistory.questions, ['Please review REQUIREMENTS.md and approve it.']);
 });
 
-test('approved requirements close the PM stage and enqueue initial planning', () => {
+test('approved requirements close the PM stage and enqueue the PLAN request', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ariad-reqdone-'));
   mkdirSync(join(dir, '.ariad', 'docs'), { recursive: true });
   writeFileSync(join(dir, '.ariad', 'docs', 'REQUIREMENTS.md'), '# Requirements\n\nBaseline.\n');
@@ -189,7 +189,8 @@ test('approved requirements close the PM stage and enqueue initial planning', ()
   assert.equal(out.state, 'DONE');
   assert.equal(out.transitionHistory.type, 'REQUIREMENTS_FINALIZED');
   assert.equal(enqueued.length, 1);
-  assert.equal(enqueued[0].request.purpose, 'INITIAL_PLAN');
+  assert.equal(enqueued[0].request.purpose, 'PLAN');
+  assert.equal(enqueued[0].request.path, 'takeover');
 });
 
 test('PM requirements-authoring prompt carries the document standards', () => {

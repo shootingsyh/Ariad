@@ -8,7 +8,6 @@ import { FileReconcileWake } from '../v2/file-reconcile-wake.js';
 import { SQLiteV2Store } from '../v2/sqlite-store.js';
 import { VersionedTaskStore } from '../v2/versioned-task-store.js';
 import { VersionedStore } from '../v2/versioned-store.js';
-import { requirementsStatus } from '../v2/project-docs.js';
 import { isAdhocAnalysis, openDiagnosisGate } from '../v2/control-task-policy.js';
 import { requireCompleteRoleModels, requiredModelRoles } from './role-models.js';
 import { MemoryCurator } from './memory-curator.js';
@@ -204,59 +203,24 @@ export class AriadService {
     if (['FAILED', 'SUCCEEDED'].includes(project.executionState)) {
       this.manager.setExecutionState(name, 'IDLE');
     }
-    // An empty NEW project enters regular planning; only PM may authorize delivery.
-    // Born-DB-first projects are versioned from creation: the versioned
-    // branch below owns their first planning request.
-    if (project.mode === 'NEW') {
-      const store = this.runtimeFor(project).store;
-      if (store.getProject(project.id)?.versionedTree !== true
-        && store.listAllTasks(project.id).length === 0 && store.listPlanningRequests(project.id).length === 0) {
-        store.enqueuePlanningRequest({
-          id: `initial-plan:${project.id}`,
-          projectId: project.id,
-          request: { purpose: 'INITIAL_PLAN', instruction: project.goal || 'Plan and deliver the requested project.' },
-          context: { bootstrap: true },
-        });
-      }
-    }
-    // A DB-first project fresh from begin-iteration has an empty store
-    // and no production version yet: starting it enters version
-    // planning whatever its mode (the NEW-only rule above predates
-    // iteration; an iterated TAKEOVER project otherwise sits idle).
+    // A project with no feature tree and nothing planned yet enters
+    // planning through the single entrance (owner, 2026-12-19): the
+    // takeover path builds the tree from the goal / existing code,
+    // with PM requirements authoring first when the document is not
+    // human-approved. A project that already has a tree is left
+    // alone - starting it resumes delivery, it does not replan.
     {
       const store = this.runtimeFor(project).store;
-      const record = store.getProject(project.id);
-      if (record?.versionedTree === true
-        && store.listAllTasks(project.id).length === 0
+      if (store.listAllTasks(project.id).length === 0
         && store.listPlanningRequests(project.id).length === 0) {
         const versioned = new VersionedStore(store.filePath);
         let prod = null;
         try { prod = versioned.getProdVersion(); } finally { versioned.close(); }
         if (!prod) {
-          // Requirements first (design 2026-10-31; owner model
-          // 2026-12-19: feature docs are generated FROM requirements):
-          // when the requirements document is not human-approved, the
-          // iteration starts with the PM authoring stage;
-          // decomposition is enqueued only after that stage completes
-          // against the approved document. This must not require the
-          // docs regime to be adopted already - a brand-new project
-          // has no docs yet, and letting the feature pass create them
-          // first deadlocks decompose at the requirements gate.
-          if (!requirementsStatus(project.workspace).approved) {
-            store.enqueuePlanningRequest({
-              id: `requirements:${project.id}`,
-              projectId: project.id,
-              request: { purpose: 'REQUIREMENTS_AUTHORING', instruction: record.goal || 'Author the version requirements document (describing the product as it actually stands today, carried forward, with the new requirements folded in), and obtain human approval.' },
-              context: { bootstrap: true, iteration: true },
-            });
-          } else {
-            store.enqueuePlanningRequest({
-              id: `initial-plan:${project.id}`,
-              projectId: project.id,
-              request: { purpose: 'INITIAL_PLAN', instruction: record.goal || 'Plan the project version from the approved requirements.' },
-              context: { bootstrap: true, iteration: true },
-            });
-          }
+          this.runtimeFor(project).enqueuePlan({
+            id: `bootstrap:${project.id}`,
+            instruction: project.goal || 'Plan and deliver the requested project.',
+          });
         }
       }
     }
@@ -344,12 +308,36 @@ export class AriadService {
     return { projectId: project.id, taskId: task.id, taskKind: task.taskKind, state: task.state };
   }
 
-  createOperatorReplan(name, { id, instruction }) {
-    const project = this.manager.status(name);
+  // The single planning entrance (owner, 2026-12-19): one command
+  // for takeover / replan / iterate; the path is determined from
+  // project state inside enqueuePlan. Aimed at a name that does not
+  // exist yet, it first creates the project - adopting --source-path
+  // as the workspace when given (existing code, no .ariad), a fresh
+  // workspace otherwise - then enqueues the same PLAN request.
+  createOperatorPlan(name, { id, instruction, goal = null, sourcePath = null, roleModels = null, features = null } = {}) {
+    let project;
+    let created = false;
+    try {
+      project = this.manager.status(name);
+    } catch {
+      project = this.manager.create(name, {
+        goal: goal ?? instruction ?? null, sourcePath, roleModels, features,
+      });
+      created = true;
+    }
     const runtime = this.runtimeFor(project);
-    const enqueued = runtime.enqueueLocalReplan({ id, instruction });
-    this.wake('operator-local-replan');
-    return { projectId: project.id, requestId: enqueued.id, purpose: 'LOCAL_REPLAN', state: enqueued.state };
+    const enqueued = runtime.enqueuePlan({ id, instruction });
+    this.wake('operator-plan');
+    return {
+      projectId: project.id,
+      created,
+      path: enqueued.path,
+      stage: enqueued.stage,
+      requestId: enqueued.id,
+      purpose: enqueued.request?.purpose ?? 'PLAN',
+      state: enqueued.state,
+      determined: enqueued.determined,
+    };
   }
 
   async provisionComfyui(name) {
@@ -457,7 +445,11 @@ export class AriadService {
     }
 
     const runtime = this.runtimeFor(project);
-    if (project.executionState === 'SUCCEEDED') return;
+    // SUCCEEDED is terminal for delivery, not for planning: an
+    // iterate request enqueued through the single entrance must be
+    // claimed and planned, or the next milestone never opens.
+    if (project.executionState === 'SUCCEEDED'
+      && !runtime.store.hasUnplannedPlanningRequests(project.id)) return;
 
     const beforeState = project.executionState;
     try {

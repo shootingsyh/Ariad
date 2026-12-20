@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { AriadProjectManager, defaultProjectsRoot } from './project-manager.js';
 import { recordRequirementsApproval, recordUxDesignApproval } from '../v2/project-docs.js';
-import { beginIteration } from '../v2/begin-iteration.js';
 import { restoreRequirementsCheckpoint } from '../v2/debug-requirements-checkpoint.js';
 import { readNotifications, ackNotifications } from '../v2/notifications.js';
 import { setupPiProviders } from './pi-provider-setup.js';
@@ -23,7 +22,7 @@ function usage() {
   return [
     'Usage:',
     '  ariad setup',
-    '  ariad project {start|resume|pause|soft-stop|stop|status|models|issues|db-capture|db-restore|provision-comfyui} <name> [--projects-root <path>]\n  ariad project analyze <name> <instruction> [--projects-root <path>]\n  ariad project replan <name> <instruction> [--projects-root <path>]\n  ariad project decide <name> <decision> [--projects-root <path>]\n  ariad project approve-requirements <name> [--projects-root <path>]\n  ariad project approve-ux-design <name> [--projects-root <path>]\n  ariad project issue-open <name> <json> [--projects-root <path>]\n  ariad project begin-iteration <name> [--db-file <file>] [--projects-root <path>]\n  ariad project debug-restore-requirements <name> [--sha <sha256>] [--discard-planning] [--fresh-store] [--projects-root <path>]',
+    '  ariad project {start|resume|pause|soft-stop|stop|status|models|issues|db-capture|db-restore|provision-comfyui} <name> [--projects-root <path>]\n  ariad project analyze <name> <instruction> [--projects-root <path>]\n  ariad project plan <name> <instruction> [--source-path <dir>] [--goal <text>] [--role-models <json>] [--features <json>] [--projects-root <path>]\n  ariad project decide <name> <decision> [--projects-root <path>]\n  ariad project approve-requirements <name> [--projects-root <path>]\n  ariad project approve-ux-design <name> [--projects-root <path>]\n  ariad project issue-open <name> <json> [--projects-root <path>]\n  ariad project debug-restore-requirements <name> [--sha <sha256>] [--discard-planning] [--fresh-store] [--projects-root <path>]',
     '  ariad project set-role-models <name> <json> [--projects-root <path>]',
     '  ariad project set-local-slots <name> <n|none> [--projects-root <path>]',
     '  ariad project interfaces <name> [--id <interface-id>] [--projects-root <path>]',
@@ -39,7 +38,7 @@ function usage() {
     '  ariad config set-roles <json>',
     '  ariad config add-provider <json>',
     '  ariad config remove-provider <id>',
-    '  ariad project {create|takeover} <name> --goal <text> --role-models <json> [--source-path <dir>] [--features <json>]',
+    '  ariad project create <name> --goal <text> --role-models <json> [--source-path <dir>] [--features <json>]',
     '  ariad project slots <name>',
     '  ariad project slots-install <name> <slot-id>',
     '  ariad project adopt <name> --source-path <dir> [--role-models <json>]',
@@ -48,7 +47,7 @@ function usage() {
     '  ariad notifications ack <project> --up-to <seq> [--projects-root <path>]',
     '',
     'Setup prepares/checks global Pi provider authentication without printing credentials.',
-    'begin-iteration requires the project to be STOPPED: it archives the current store, creates a fresh DB-first store seeded with legacy conclusions, and points the project at it. PM/TL then replan inside Ariad.',
+    'plan is the single planning entrance (takeover/replan/iterate merged): the system picks the path from state - no feature tree: takeover (a new name is created first, --source-path adopts existing code); tree with the current milestone not terminal: replan; tree with every delivery task terminal: iterate.',
   ].join('\n');
 }
 
@@ -61,7 +60,7 @@ export function parseCliArgs(argv) {
   const [scope, action, ...arguments_] = argv;
   let name = null;
   let analysisInstruction = null;
-  let replanInstruction = null;
+  let planInstruction = null;
   let decision = null;
   let artTaskId = null;
   let artSummary = null;
@@ -78,7 +77,6 @@ export function parseCliArgs(argv) {
   let providerId = null;
   let features = null;
   let slotId = null;
-  let dbFile = null;
   let expectedSha256 = null;
   let discardPlanning = false;
   let freshStore = false;
@@ -87,7 +85,7 @@ export function parseCliArgs(argv) {
   if (scope === 'project' && action !== 'list') name = arguments_.shift() ?? null;
   if (scope === 'notifications' && action === 'ack') name = arguments_.shift() ?? null;
   if (scope === 'project' && action === 'analyze') analysisInstruction = arguments_.shift() ?? null;
-  if (scope === 'project' && action === 'replan') replanInstruction = arguments_.shift() ?? null;
+  if (scope === 'project' && action === 'plan') planInstruction = arguments_.shift() ?? null;
   if (scope === 'project' && action === 'decide') decision = arguments_.shift() ?? null;
   if (scope === 'project' && action === 'external-submit') artTaskId = arguments_.shift() ?? null;
   if (scope === 'project' && action === 'issue-open') {
@@ -153,11 +151,6 @@ export function parseCliArgs(argv) {
       interfaceId = rest[++i];
       continue;
     }
-    if (rest[i] === '--db-file') {
-      if (!rest[i + 1]) throw new Error('--db-file requires a file name');
-      dbFile = rest[++i];
-      continue;
-    }
     if (rest[i] === '--sha') {
       if (!rest[i + 1]) throw new Error('--sha requires a sha256 hex digest');
       expectedSha256 = rest[++i];
@@ -190,7 +183,7 @@ export function parseCliArgs(argv) {
     if (rest[i] === '--artifact') { if (rest[i+1]) artArtifacts.push(rest[++i]); continue; }
     throw new Error(`unknown argument: ${rest[i]}`);
   }
-  return { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, replanInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, dbFile, upToSeq, unreadOnly, expectedSha256, discardPlanning, freshStore, artTaskId, artSummary, artArtifacts };
+  return { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, planInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, upToSeq, unreadOnly, expectedSha256, discardPlanning, freshStore, artTaskId, artSummary, artArtifacts };
 }
 
 
@@ -288,13 +281,13 @@ async function runWizardSession(root) {
 }
 
 export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
-  const { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, replanInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, dbFile, upToSeq, unreadOnly, artTaskId, artSummary, artArtifacts } = parseCliArgs(argv);
+  const { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, planInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, upToSeq, unreadOnly, artTaskId, artSummary, artArtifacts } = parseCliArgs(argv);
   // Install-level role defaults (ariad config guide / assistant /
   // dashboard) are the create fallback: an operator who configured
   // defaults should not have to repeat them on every create. Explicit
-  // --role-models always wins; takeover/adopt keep their own semantics.
+  // --role-models always wins; adopt keeps its own semantics.
   let effectiveRoleModels = roleModels;
-  if (scope === 'project' && action === 'create' && effectiveRoleModels == null) {
+  if (scope === 'project' && ['create', 'plan'].includes(action) && effectiveRoleModels == null) {
     const snapshot = await createAriadConfigService().snapshot();
     if (snapshot.roleDefaults) effectiveRoleModels = snapshot.roleDefaults;
   }
@@ -422,13 +415,19 @@ export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
     const id = 'operator-' + Date.now().toString(36);
     return daemonRequest(root, { action: 'operator_analyze', name, id, instruction: analysisInstruction });
   }
-  if (scope === 'project' && action === 'replan') {
-    if (!name || !replanInstruction?.trim()) throw new Error('replan requires project name and instruction');
+  if (scope === 'project' && action === 'plan') {
+    if (!name || !planInstruction?.trim()) throw new Error('plan requires project name and instruction');
     await ensureAriadDaemon(root);
     const id = 'operator-' + Date.now().toString(36);
-    return daemonRequest(root, { action: 'operator_replan', name, id, instruction: replanInstruction });
+    return daemonRequest(root, {
+      action: 'operator_plan', name, id, instruction: planInstruction,
+      ...(goal != null ? { goal } : {}),
+      ...(sourcePath != null ? { sourcePath } : {}),
+      ...(effectiveRoleModels != null ? { roleModels: effectiveRoleModels } : {}),
+      ...(features != null ? { features } : {}),
+    });
   }
-  if (scope === 'project' && ['create', 'takeover', 'adopt'].includes(action) && effectiveRoleModels != null) {
+  if (scope === 'project' && ['create', 'plan', 'adopt'].includes(action) && effectiveRoleModels != null) {
     // Fail fast at the operator surface: resolve every supplied ref
     // against Pi before the project exists. Refs under providers Pi does
     // not know at all pass through unjudged (session extensions may
@@ -464,9 +463,9 @@ export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
   if (scope === 'project' && action === 'decide' && !decision?.trim()) {
     throw new Error('decide requires decision text: ariad project decide <name> <decision>');
   }
-  if (scope === 'project' && ['start', 'resume', 'pause', 'soft-stop', 'stop', 'status', 'models', 'interfaces', 'set-role-models', 'set-ux-review', 'set-art-pipeline', 'set-debug-hold', 'set-local-slots', 'list', 'create', 'takeover', 'adopt', 'issue-open', 'issues', 'decide', 'db-capture', 'db-restore', 'provision-comfyui'].includes(action)) {
+  if (scope === 'project' && ['start', 'resume', 'pause', 'soft-stop', 'stop', 'status', 'models', 'interfaces', 'set-role-models', 'set-ux-review', 'set-art-pipeline', 'set-debug-hold', 'set-local-slots', 'list', 'create', 'adopt', 'issue-open', 'issues', 'decide', 'db-capture', 'db-restore', 'provision-comfyui'].includes(action)) {
     if (action !== 'list' && !name) throw new Error('project name required');
-    if (['start', 'resume', 'pause', 'soft-stop', 'stop', 'set-role-models', 'set-ux-review', 'set-art-pipeline', 'set-debug-hold', 'set-local-slots', 'create', 'takeover', 'adopt', 'issue-open', 'decide', 'db-capture', 'db-restore', 'provision-comfyui'].includes(action)) await ensureAriadDaemon(root);
+    if (['start', 'resume', 'pause', 'soft-stop', 'stop', 'set-role-models', 'set-ux-review', 'set-art-pipeline', 'set-debug-hold', 'set-local-slots', 'create', 'adopt', 'issue-open', 'decide', 'db-capture', 'db-restore', 'provision-comfyui'].includes(action)) await ensureAriadDaemon(root);
     const actualAction = action === 'set-ux-review' ? 'set_ux_review' : action === 'set-art-pipeline' ? 'set_art_pipeline' : action === 'set-debug-hold' ? 'set_debug_hold' : action === 'set-local-slots' ? 'set_local_slots' : action === 'set-role-models' ? 'set_role_models' : action === 'soft-stop' ? 'soft_stop' : action === 'issue-open' ? 'open_issue' : action === 'issues' ? 'list_issues' : action === 'db-capture' ? 'db_capture' : action === 'db-restore' ? 'db_restore' : action === 'provision-comfyui' ? 'provision_comfyui' : action;
     return daemonRequest(root, {
       action: actualAction,
@@ -490,7 +489,7 @@ export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
 }
 
 export function runAriadCli(argv = process.argv.slice(2)) {
-  const { scope, action, name, projectsRoot, slotId, dbFile, expectedSha256, discardPlanning, freshStore } = parseCliArgs(argv);
+  const { scope, action, name, projectsRoot, slotId, expectedSha256, discardPlanning, freshStore } = parseCliArgs(argv);
 
   if (scope === 'setup') {
     return {
@@ -499,7 +498,7 @@ export function runAriadCli(argv = process.argv.slice(2)) {
     };
   }
 
-  if (scope !== 'project' || !name || !['status', 'slots', 'slots-install', 'approve-requirements', 'approve-ux-design', 'begin-iteration', 'debug-restore-requirements'].includes(action)) {
+  if (scope !== 'project' || !name || !['status', 'slots', 'slots-install', 'approve-requirements', 'approve-ux-design', 'debug-restore-requirements'].includes(action)) {
     throw new Error(usage());
   }
 
@@ -528,11 +527,6 @@ export function runAriadCli(argv = process.argv.slice(2)) {
     const paths = manager.resolveProjectPaths(name);
     const approval = recordUxDesignApproval(paths.workspace, { approvedBy: 'human-cli' });
     return { action, project: name, uxDesign: approval };
-  }
-
-  if (action === 'begin-iteration') {
-    const report = beginIteration({ manager, name, dbFile });
-    return { action, project: name, iteration: report };
   }
 
   if (action === 'debug-restore-requirements') {

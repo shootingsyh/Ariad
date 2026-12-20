@@ -24,11 +24,12 @@ const inputSchema = {
   properties: {
     action: {
       type: 'string',
-      enum: ['list', 'status', 'models', 'set_role_models', 'create', 'takeover', 'adopt', 'start', 'pause', 'soft_stop', 'resume', 'stop', 'open_issue', 'list_issues', 'interfaces'],
+      enum: ['list', 'status', 'models', 'set_role_models', 'create', 'plan', 'adopt', 'start', 'pause', 'soft_stop', 'resume', 'stop', 'open_issue', 'list_issues', 'interfaces'],
     },
     name: { type: 'string' },
     interfaceId: { type: ['string', 'null'] },
     goal: { type: ['string', 'null'] },
+    instruction: { type: 'string' },
     sourcePath: { type: 'string' },
     roleModels: { type: 'object', additionalProperties: { type: 'string' } },
     states: { type: 'array', items: { type: 'string' } },
@@ -107,7 +108,7 @@ async function main() {
       reply(id, {
         tools: [{
           name: 'ariad_project',
-          description: 'Manage Ariad projects from outside the role runtime: inspect/configure models, create/takeover/adopt, start, pause/soft-stop, resume, or hard stop. soft_stop finishes active role work but schedules no new work; stop cancels active work.',
+          description: 'Manage Ariad projects from outside the role runtime: inspect/configure models, create/adopt, plan (the single planning entrance - takeover/replan/iterate chosen from project state; instruction required, sourcePath adopts existing code for a new name), start, pause/soft-stop, resume, or hard stop. soft_stop finishes active role work but schedules no new work; stop cancels active work.',
           inputSchema,
         }],
       });

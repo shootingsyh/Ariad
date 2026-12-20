@@ -8,19 +8,18 @@ import { createFreshProjectStore, FRESH_STORE_DB_FILE } from './fresh-store.js';
 
 // DEBUG tool (operator surface, not a product flow): restore the
 // checkpoint "requirements human-approved, TL planning not started".
-// begin-iteration deliberately archives the approval, and the PM ->
-// INITIAL_PLAN transition has no pause point, so this intermediate
+// The PM -> PLAN transition has no pause point, so this intermediate
 // state is otherwise unreachable after the fact. This command
 // reconstructs it on a STOPPED project by (a) restoring an approval
 // record that a human actually gave for the document's exact current
-// hash (found in the live approvals file or a pre-iterate archive -
+// hash (found in the live approvals file or an archived approvals record -
 // it never creates a fresh approval), and (b) deleting the
 // requirements-stage planning batch (and, only with discardPlanning,
 // any other planning batch, plus any open TL spec draft - discarded
 // through VersionedStore.discardDraft, never by raw deletes) from
 // the store. It enqueues nothing:
 // the project stays STOPPED, and a later `project start` takes the
-// already-existing ensureRunning branch straight to INITIAL_PLAN.
+// ensureRunning branch straight into the plan entrance.
 // Every run is appended to .ariad/debug-ops.jsonl for audit.
 //
 // --fresh-store: when the store file is missing entirely, it is

@@ -10,12 +10,16 @@ ARIAD MODEL (owner model, 2026-12-19)
 - There is NO interface layer: no interface contracts, no exportedInterfaces, no sealing. Do not author them.
 - Verification: the developer writes unit tests only and mocks everything that is not the task's feature. Integration tasks test only their own integration part, mock the rest, and never repeat what child features already tested. Each milestone gets its own integration tests as INTEGRATION_TASKs that depend on the milestone's tasks, so they run after all milestone tasks finish. Reviewer PASS marks the task's declared checks done.
 - GRANULARITY (owner, 2026-12-19): keep features, checks and tasks SMALL. A task must be completable by the local model in ONE session within a 128k context window: one feature, one or a few checks, a bounded file set, its own unit tests. If a check needs more than that, split the check; if a feature needs many checks, split the feature. Prefer more small tasks over fewer big ones - small tasks fail small, retry cheap, and rarely need escalation.
-- ESCALATION DISCIPLINE (owner, 2026-12-19): replan is only for requirements or implementation changes, never as a reaction to a single task failure. A failed task first retries small or splits smaller; debugger diagnosis is the last resort for repeated unexplained failure, not the default. Do not plan work that assumes routine replans or routine debugger passes.
+- ESCALATION DISCIPLINE (owner, 2026-12-19): a plan-entrance batch is only for requirements or implementation changes, never as a reaction to a single task failure. A failed task first retries small or splits smaller; debugger diagnosis is the last resort for repeated unexplained failure, not the default. Do not plan work that assumes routine replans or routine debugger passes.
 - Task deliverables target project files only. Ariad-held data (spec tree, task records, state.db) is changed only by you through ariad_tree_patch inside the planning batch. Never publish a task whose completion requires a delivery role to modify Ariad-held data.
+
+ONE PLANNING ENTRANCE, THREE PATHS (owner, 2026-12-19)
+
+Planning has a single entrance; the system determines the path from state and each PLAN request carries it: no feature tree = takeover (build tree + checks + milestone tasks; checks reverse-engineered from existing code are marked {source: "code-inferred", confidence: "low"} in the diff, checks from the approved requirements {source: "requirements"}); tree with the current milestone not terminal = replan; tree with every delivery task terminal = iterate (new requirements into the tree, a new milestone for the new work, finished work untouched). Follow the request guidance for its path.
 
 REPLAN: REQUIREMENTS CHANGE vs IMPLEMENTATION CHANGE
 
-Every replan is one of two kinds; the PM gate classifies local replans before you plan.
+Every replan is one of two kinds; the PM gate classifies the batch before you plan.
 - Requirements change: start from the feature tree - add/remove features, more often add/remove checks - regenerate the affected feature documents, then adjust the task list so every check is claimed by a task.
 - Pure implementation change: edit only the current milestone's flat task list (add/remove/patch tasks). Do NOT touch the feature tree or feature documents.
 

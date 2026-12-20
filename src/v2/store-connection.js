@@ -14,8 +14,8 @@ import { openGuardedDatabase, recordDbIncident } from './db-open-guard.js';
 //
 // Boxes are keyed by resolved path: a store follows its path (the
 // dbFile pointer is the project's resolution contract), and a flow
-// that replaces the file at a path (begin-iteration) invalidates the
-// box explicitly so the next acquire opens the new file.
+// that replaces the file at a path invalidates the box explicitly so
+// the next acquire opens the new file.
 // ':memory:' databases are never shared: each acquire is a private
 // universe, exactly as a raw DatabaseSync(':memory:') was.
 //
@@ -94,10 +94,8 @@ export function ensureStoreHandle(box, lastGeneration, initHandle) {
 
 // Drops the box registered for a file (closing its handle) WITHOUT
 // touching the file itself. For flows that replace the file at a path
-// wholesale (begin-iteration archives and deletes the old generation,
-// then creates a new store at the same path): holders of the orphaned
-// box fail loudly on the dead handle, and the next acquire opens the
-// new file.
+// wholesale: holders of the orphaned box fail loudly on the dead
+// handle, and the next acquire opens the new file.
 export function invalidateStoreConnection(file) {
   if (!file || file === ':memory:') return;
   const key = resolve(file);

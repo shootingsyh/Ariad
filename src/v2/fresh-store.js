@@ -3,15 +3,11 @@ import { join } from 'node:path';
 import { SQLiteV2Store } from './sqlite-store.js';
 import { VersionedStore } from './versioned-store.js';
 
-// Shared fresh-store builder for the two operator/system entrances
-// that must birth a DB-first project store at the fixed live path:
-// begin-iteration (after archiving the previous generation elsewhere)
-// and `project debug-restore-requirements --fresh-store` (when the
-// store file is missing entirely). Keeping the construction in one
-// place prevents the two paths from drifting on the project-row shape:
-// the row is seeded from the workspace manifest (or an explicit seed
-// project, for begin-iteration's archived row), always versioned,
-// always born STOPPED/IDLE with the delivery gate closed.
+// Fresh-store builder for `project debug-restore-requirements
+// --fresh-store` (when the store file is missing entirely): births a
+// DB-first project store at the fixed live path. The row is seeded
+// from the workspace manifest (or an explicit seed project), always
+// versioned, always born STOPPED/IDLE with the delivery gate closed.
 function fail(code, message) {
   const err = new Error(code + ': ' + message);
   err.code = code;
