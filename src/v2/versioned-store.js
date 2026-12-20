@@ -1133,6 +1133,10 @@ export class VersionedStore {
         // VersionedTaskStore), and upsertExecTask strips id/projectId.
         out.push({
           ...spec, ...ex.data, projectId: this.projectId, milestoneId: milestoneOf(spec),
+          // Triaged-fix insertion edges (owner model, 2026-12-19): a
+          // fix inserted before this task is recorded on the exec
+          // record, never in the version-owned spec dependsOn.
+          dependsOn: [...new Set([...(spec.dependsOn ?? []), ...(ex.data.insertedDependsOn ?? [])])],
           input: { ...(spec.input ?? {}), ...(ex.data.input ?? {}) },
           state: ex.data.state ?? 'READY', stage: ex.data.stage ?? entryStage,
           history: ex.data.history ?? [], execution: ex.data.execution ?? null,

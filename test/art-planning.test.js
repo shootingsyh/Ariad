@@ -200,7 +200,10 @@ test('TL triage can insert an ART_TASK fix at the artist stage plus a dependent 
   });
   assert.equal(fix.stage, 'artist');
   assert.equal(fix.state, 'READY');
-  assert.equal(fix.queue, 'issue');
+  // General ART_TASK in the active milestone list, no queue field.
+  assert.equal(fix.queue, undefined);
+  assert.equal(fix.milestoneId, 'ROOT');
+  assert.equal(fix.parentId, 'ROOT');
 
   const reverify = facade.insertTriagedFixTask({
     projectId: 'proj', issueId: issue.id, actor: 'tech_lead',
@@ -208,6 +211,8 @@ test('TL triage can insert an ART_TASK fix at the artist stage plus a dependent 
   });
   assert.equal(reverify.stage, 'developer');
   assert.deepEqual(reverify.dependsOn, ['fix-art-1']);
+  assert.equal(reverify.milestoneId, 'ROOT');
+  assert.equal(reverify.queue, undefined);
   assert.deepEqual(runtime.getIssue(issue.id).assignedTaskIds.sort(), ['fix-art-1', 'reverify-1']);
 });
 

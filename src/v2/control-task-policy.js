@@ -93,9 +93,10 @@ export function openDiagnosisGate(task) {
   return gate;
 }
 
-// Delivery work lives in one of two parallel queues: the milestone task
-// tree (default) or the standalone issue queue (triaged fixes). The
-// scheduler drains the issue queue first.
+// Legacy queue marker: triaged fixes used to live in a standalone
+// issue queue (queue: 'issue'); since 2026-12-19 they are general
+// tasks in the milestone list and carry no queue field. This reader
+// remains so pre-existing issue-queue tasks keep their exemptions.
 export function queueOfTask(task) {
   return task?.queue ?? task?.input?.queue ?? 'milestone';
 }

@@ -57,7 +57,7 @@ test('scheduler skips approval gates and still fails closed on milestone-less de
   }finally{store.close();rmSync(dir,{recursive:true,force:true});}
 });
 
-test('issue-queue developer tasks need no milestone ownership', () => {
+test('legacy issue-queue developer tasks need no milestone ownership', () => {
   assert.equal(developerTaskPolicyFailure({ taskKind: 'FEATURE_TASK', stage: 'developer', queue: 'issue', milestoneId: null }), null);
   assert.equal(developerTaskPolicyFailure({ taskKind: 'FEATURE_TASK', stage: 'developer', input: { queue: 'issue' } }), null);
   assert.equal(developerTaskPolicyFailure({ taskKind: 'FEATURE_TASK', stage: 'developer', milestoneId: null }), 'DEVELOPER_REQUIRES_MILESTONE');

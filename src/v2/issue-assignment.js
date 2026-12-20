@@ -6,8 +6,8 @@
 // assignedTaskIds. Nothing verified those claims: in SRPG batch-79 the
 // decompose result claimed T-fix-troops-down-dimension-gate for the
 // troops-down dimension-gate issue, the PM accepted the plan, and the
-// task existed nowhere - not in the promoted spec, not in the issue
-// queue, not among live tasks. completePlanningBatch faithfully
+// task existed nowhere - not in the promoted spec, not among live
+// tasks. completePlanningBatch faithfully
 // recorded the issue as TRIAGED_UNASSIGNED / NO_ASSIGNEE_CREATED, but
 // by then the batch was over and the defect had no owner.
 //
@@ -17,8 +17,9 @@
 // Lead authorship result must carry a disposition, and every task ID
 // claimed in assignedTaskIds must resolve to a real task - in the
 // draft (the tree route, via ariad_tree_patch) or among the project's
-// live tasks (the issue-queue route, via ariad_insert_fix_task, whose
-// tasks live outside the spec). A disposition without assignedTaskIds
+// live tasks (the insert route, via ariad_insert_fix_task, which
+// lands a general task in the current milestone list). A disposition
+// without assignedTaskIds
 // (rejection, duplicate, not-a-defect) needs no carrier. Whether a
 // disposition is substantively right remains the PM's judgement.
 
@@ -99,7 +100,7 @@ export function evaluateIssueAssignment({ requests, authorshipResults, draftTask
     return {
       ok: false, code: 'ISSUE_ASSIGNMENT_UNVERIFIED', sourceTaskId: last.taskId,
       missing, undispositioned: [],
-      error: `the issue dispositions in ${last.taskId} claim assigned tasks that exist neither in the draft nor among the project's live tasks - ${detail}. Create the task for real (ariad_insert_fix_task for the issue queue, or ariad_tree_patch into the draft) or correct the claimed IDs`,
+      error: `the issue dispositions in ${last.taskId} claim assigned tasks that exist neither in the draft nor among the project's live tasks - ${detail}. Create the task for real (ariad_insert_fix_task into the current milestone task list, or ariad_tree_patch into the draft) or correct the claimed IDs`,
     };
   }
   return { ok: true, missing: [], undispositioned: [], sourceTaskId: last.taskId };

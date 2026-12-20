@@ -16,8 +16,8 @@ export function developerTaskPolicyFailure(task, { requireMilestone = true } = {
   if (task?.stage !== 'developer') return null;
   if (scopeOfTask(task) !== 'delivery') return 'DEVELOPER_REQUIRES_DELIVERY_SCOPE';
   if (isApprovalGateTask(task)) return 'DEVELOPER_CANNOT_EXECUTE_APPROVAL_GATE';
-  // Issue-queue items are standalone triaged fixes, parallel to the
-  // milestone tree; they carry no milestone ownership by design.
+  // Legacy issue-queue fixes (pre-2026-12-19) carry no milestone
+  // ownership; new triaged fixes join a milestone list like any task.
   if (requireMilestone && queueOfTask(task) !== 'issue' && !String(task.milestoneId ?? task.input?.milestoneId ?? '').trim()) {
     return 'DEVELOPER_REQUIRES_MILESTONE';
   }

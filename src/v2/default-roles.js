@@ -1568,7 +1568,7 @@ export function createDefaultV2Roles({
               // triages issues, the batch's final Tech Lead result must
               // disposition every triaged issue, and every task ID it
               // claims as an assignee must exist - in this draft or
-              // among the project's live tasks (issue-queue fix tasks
+              // among the project's live tasks (inserted fix tasks
               // live outside the spec). An unverified claim is how
               // SRPG batch-79 lost T-fix-troops-down-dimension-gate:
               // decompose claimed it, the PM accepted, it existed

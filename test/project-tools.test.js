@@ -473,7 +473,7 @@ test('Pi fix insertion tool authorizes TL and forwards explicit dependency place
     const insertTriagedFixTask = args => { calls.push(args); return { id: args.task.id }; };
     const pi = { registerTool(tool) { registered.set(tool.name, tool); } };
     registerAriadProjectTools(pi, { workspace, taskContext: { role: 'tester' }, insertTriagedFixTask });
-    const params = { issueId: 'issue:1', taskId: 'fix:1', title: 'Fix', intent: 'Repair', acceptanceCriteria: ['works'], beforeTaskIds: ['next'] };
+    const params = { issueId: 'issue:1', taskId: 'fix:1', title: 'Fix', intent: 'Repair', acceptanceCriteria: ['works'], beforeTaskIds: ['next'], featureId: 'feature.alpha', checkIds: ['c1'], taskKind: 'FEATURE_TASK' };
     await assert.rejects(registered.get('ariad_insert_fix_task').execute('call', params), /REQUIRES_TECH_LEAD/);
     assert.equal(calls.length, 0);
     registered.clear();
@@ -482,6 +482,9 @@ test('Pi fix insertion tool authorizes TL and forwards explicit dependency place
     assert.equal(result.details.task.id, 'fix:1');
     assert.deepEqual(calls[0].beforeTaskIds, ['next']);
     assert.deepEqual(calls[0].task.issueRefs, ['issue:1']);
+    assert.equal(calls[0].task.featureId, 'feature.alpha');
+    assert.deepEqual(calls[0].task.checkIds, ['c1']);
+    assert.equal(calls[0].task.taskKind, 'FEATURE_TASK');
   } finally { fs.rmSync(workspace, { recursive: true, force: true }); }
 });
 

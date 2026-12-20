@@ -2054,35 +2054,52 @@ test('assigned issue resolves automatically only after every repair task is DONE
   }
 });
 
-test('TL routes triaged fix into the issue queue without touching the delivery DAG', () => {
+test('TL inserts a triaged fix into the current milestone list at the chosen position', () => {
   const { dir, file } = tempDb();
   const store = new SQLiteV2Store(file);
   try {
     store.createProject({ id: 'P-insert' });
     store.createTask({ taskKind: 'MILESTONE_TASK', id: 'done', projectId: 'P-insert', state: 'DONE' });
     store.createTask({ taskKind: 'MILESTONE_TASK', id: 'active', projectId: 'P-insert', state: 'WORKING', dependsOn: ['done'] });
-    store.createTask({ taskKind: 'MILESTONE_TASK', id: 'next', projectId: 'P-insert', state: 'READY', dependsOn: ['active'] });
+    store.createTask({ taskKind: 'FEATURE_TASK', id: 'next', projectId: 'P-insert', state: 'READY', parentId: 'active', milestoneId: 'active', dependsOn: ['active'] });
     const issue = store.createIssue({ projectId: 'P-insert', title: 'Independent regression', description: 'Needs fix' });
-    const before = store.getTask('active');
     assert.throws(() => store.insertTriagedFixTask({ projectId: 'P-insert', issueId: issue.id, actor: 'reviewer', task: { id: 'fix' } }), /REQUIRES_TECH_LEAD/);
-    // Former cycle case: a fix may depend on 'next' without creating a
-    // cycle, because nothing in the tree is rewired to depend on the fix.
-    store.insertTriagedFixTask({ projectId: 'P-insert', issueId: issue.id, actor: 'tech_lead', task: { id: 'fix2', title: 'Dependent fix', dependsOn: ['next'] }, beforeTaskIds: ['next'] });
-    assert.deepEqual(store.getTask('next').dependsOn, ['active']);
-    // A WORKING task named in beforeTaskIds no longer blocks insertion:
-    // it is a triage record, not a gate.
-    const projectVersion = store.getProject('P-insert').version;
-    store.insertTriagedFixTask({ projectId: 'P-insert', issueId: issue.id, actor: 'tech_lead', task: { id: 'fix', title: 'Fix regression', dependsOn: ['done'] }, beforeTaskIds: ['active'] });
-    assert.deepEqual(store.getTask('next').dependsOn, ['active']);
-    assert.equal(store.getTask('active').version, before.version);
-    assert.equal(store.getProject('P-insert').version, projectVersion);
+    // Inserting before a task the fix itself depends on would close a
+    // cycle (next -> fix -> next): refused, nothing created.
+    assert.throws(() => store.insertTriagedFixTask({
+      projectId: 'P-insert', issueId: issue.id, actor: 'tech_lead',
+      task: { id: 'fix2', title: 'Dependent fix', dependsOn: ['next'] }, beforeTaskIds: ['next'],
+    }), /dependency cycle/);
+    assert.equal(store.getTask('fix2'), null);
+    assert.throws(() => store.insertTriagedFixTask({
+      projectId: 'P-insert', issueId: issue.id, actor: 'tech_lead',
+      task: { id: 'fix2', title: 'Dependent fix', dependsOn: [] }, beforeTaskIds: ['no-such-task'],
+    }), /unknown insertion target: no-such-task/);
+    // The TL places the fix before 'next': it joins next's milestone
+    // list as a general task and next gains it as a prerequisite.
+    store.insertTriagedFixTask({
+      projectId: 'P-insert', issueId: issue.id, actor: 'tech_lead',
+      task: { id: 'fix', title: 'Fix regression', featureId: 'feature.alpha', checkIds: ['c1'], dependsOn: ['done'] },
+      beforeTaskIds: ['next'],
+    });
+    assert.deepEqual(store.getTask('next').dependsOn, ['active', 'fix']);
     assert.equal(store.getIssue(issue.id).state, 'ASSIGNED');
-    assert.deepEqual(store.getIssue(issue.id).assignedTaskIds, ['fix2', 'fix']);
+    assert.deepEqual(store.getIssue(issue.id).assignedTaskIds, ['fix']);
     const fix = store.getTask('fix');
     assert.deepEqual(fix.issueRefs, [issue.id]);
-    assert.equal(fix.queue, 'issue');
-    assert.equal(fix.parentId, null);
-    assert.equal(fix.milestoneId, null);
+    assert.equal(fix.queue, undefined);
+    assert.equal(fix.parentId, 'active');
+    assert.equal(fix.milestoneId, 'active');
+    assert.equal(fix.featureId, 'feature.alpha');
+    assert.deepEqual(fix.checkIds, ['c1']);
+    // A finished target is skipped: no edge is rewired onto DONE work.
+    const issue2 = store.createIssue({ projectId: 'P-insert', title: 'Late fix', description: 'After the fact' });
+    store.insertTriagedFixTask({
+      projectId: 'P-insert', issueId: issue2.id, actor: 'tech_lead',
+      task: { id: 'fix-late', title: 'Late fix', dependsOn: [] }, beforeTaskIds: ['done'],
+    });
+    assert.deepEqual(store.getTask('done').dependsOn, []);
+    assert.equal(store.getTask('fix-late').milestoneId, 'done');
   } finally {
     store.close(); fs.rmSync(dir, { recursive: true, force: true });
   }

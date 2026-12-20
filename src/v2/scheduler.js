@@ -9,7 +9,7 @@ import { releaseParkedTasks } from './replan-resolution.js';
 import { DEFAULT_RESIDENCY_CONFIG, evaluateMediaSwitch, residencyBatchInFlight, residencyBatchSettled, serviceForRequirements } from './service-residency.js';
 import { applyTaskEvent } from './state-machine.js';
 import { developerTaskPolicyFailure, isApprovalGateTask } from './developer-task-policy.js';
-import { controlTaskPolicyFailure, isAdhocAnalysis, queueOfTask, scopeOfTask, TASK_KINDS } from './control-task-policy.js';
+import { controlTaskPolicyFailure, isAdhocAnalysis, scopeOfTask, TASK_KINDS } from './control-task-policy.js';
 
 // Task-pinned local model (2026-11-20; capacity raised to 2 by owner,
 // 2026-12-09): the 'local-llm' resource serves up to LOCAL_LLM_CAPACITY
@@ -338,9 +338,9 @@ export class V2Scheduler {
       }
     }
 
-    // The issue queue drains first: triaged fixes are standalone work
-    // parallel to the milestone tree and take dispatch priority over it.
-    // Within a queue, a soft order applies (owner, 2026-11-22): feature
+    // Single delivery queue (owner, 2026-12-19): triaged fixes are
+    // general tasks in the milestone list and order like all work.
+    // A soft order applies (owner, 2026-11-22): feature
     // work first, integration next, milestones last - integration and
     // milestone runs are the expensive whole-product checks and must not
     // fire before the leaf work they verify has landed. Inside a tier,
@@ -349,17 +349,14 @@ export class V2Scheduler {
     // scheduling stays reproducible. The soft order never overrides
     // dependsOn: only runnable tasks are candidates at all. Starvation
     // aging in orderCandidates ranks above the soft order only inside a
-    // candidate's own queue+tier group: it never crosses a tier, so an
-    // aged milestone cannot jump ahead of feature work (owner,
-    // 2026-12-03).
-    const queueRank = () => 0; // single delivery queue (owner 2026-12-19): issue fixes order by tier/aging like all work
+    // candidate's own tier group: it never crosses a tier, so an aged
+    // milestone cannot jump ahead of feature work (owner, 2026-12-03).
     const featureDepths = this.store.featureDepths?.(projectId) ?? null;
     const tierRank = candidate => (candidate.task.taskKind === TASK_KINDS.INTEGRATION_TASK ? 1
       : candidate.task.taskKind === TASK_KINDS.MILESTONE_TASK ? 2 : 0);
     const depthRank = candidate => featureDepths?.get(candidate.task.featureId) ?? 0;
     candidates.sort((a, b) =>
-      queueRank(a) - queueRank(b)
-      || tierRank(a) - tierRank(b)
+      tierRank(a) - tierRank(b)
       || depthRank(b) - depthRank(a)
       || b.impact - a.impact
       || a.graphKey.localeCompare(b.graphKey)
@@ -405,7 +402,7 @@ export class V2Scheduler {
     const orderedCandidates = orderCandidates(
       candidates,
       fairnessById,
-      candidate => queueRank(candidate) * 3 + tierRank(candidate),
+      candidate => tierRank(candidate),
     );
 
     const started = [];

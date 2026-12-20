@@ -102,7 +102,7 @@ test('tree patch: the same task without a state-db target applies cleanly', (t) 
   assert.equal(ok.applied, 3);
 });
 
-test('issue queue: a triaged fix targeting the state database is refused', (t) => {
+test('triaged fix targeting the state database is refused', (t) => {
   const { runtime, seed, facade } = makeFacade(t);
   seed.createDraft({ createdBy: 'tl' });
   seed.applyTreeOps([

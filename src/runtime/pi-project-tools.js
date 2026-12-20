@@ -202,7 +202,7 @@ export function registerAriadProjectTools(pi, { workspace, projectStoreFile = nu
   pi.registerTool({
     name: 'ariad_insert_fix_task',
     label: 'Ariad insert triaged fix task',
-    description: 'Tech Lead only: place a triaged repair task into the standalone issue queue, parallel to the milestone task tree. The scheduler drains the issue queue before milestone work. The task is not inserted into the task tree: no other task is modified and nothing is replanned. beforeTaskIds is recorded as triage context only and gates nothing.',
+    description: 'Tech Lead only: insert a triaged repair task into the current milestone task list as a general delivery task (owner model 2026-12-19 - there is no issue queue). You decide where it lands: beforeTaskIds names the tasks it must precede, and each named task that has not finished gains the fix as a dependsOn prerequisite; finished targets are skipped. Declare featureId and checkIds - the feature and the checks this fix implements - like any task; milestoneId defaults to the milestone of the first beforeTaskIds target, else the current active milestone. taskKind defaults to FEATURE_TASK; use ART_TASK (with mediaType and a complete contract) for artifact production fixes. dependsOn names prerequisites the fix itself waits for; an insertion that would create a dependency cycle is refused.',
     parameters: Type.Object({
       issueId: Type.String({ minLength: 1 }),
       taskId: Type.String({ minLength: 1 }),
@@ -212,6 +212,16 @@ export function registerAriadProjectTools(pi, { workspace, projectStoreFile = nu
       dependsOn: Type.Optional(Type.Array(Type.String())),
       beforeTaskIds: Type.Optional(Type.Array(Type.String())),
       milestoneId: Type.Optional(Type.String()),
+      featureId: Type.Optional(Type.String()),
+      checkIds: Type.Optional(Type.Array(Type.String())),
+      taskKind: Type.Optional(Type.Union([
+        Type.Literal('FEATURE_TASK'), Type.Literal('INTEGRATION_TASK'),
+        Type.Literal('MILESTONE_TASK'), Type.Literal('ART_TASK'),
+      ])),
+      mediaType: Type.Optional(Type.Union([
+        Type.Literal('image'), Type.Literal('video'), Type.Literal('audio'),
+      ])),
+      contract: Type.Optional(Type.Any()),
       ownerMilestoneId: Type.Optional(Type.String()),
       ownerFeatureId: Type.Optional(Type.String()),
     }, { additionalProperties: false }),

@@ -2,6 +2,7 @@ import { VersionedStore, DELIVERY_KINDS } from './versioned-store.js';
 import { scopeOfTask } from './control-task-policy.js';
 import { ariadStateDbRefInTask } from './state-db-refs.js';
 import { resolveReplannedTasks } from './replan-resolution.js';
+import { resolveTriagedFixPlacement, assertNoInsertionCycle, TERMINAL_TASK_STATES } from './triaged-fix.js';
 
 // De-materialized task store for DB-first (versionedTree) projects
 // (owner model, 2026-10-31). Two trees, one store file:
@@ -18,12 +19,13 @@ import { resolveReplannedTasks } from './replan-resolution.js';
 // not a copy of the plan. Anything not implemented here is delegated to
 // the runtime store via the Proxy fallback.
 //
-// insertTriagedFixTask is implemented on the facade: triaged fixes
-// land in the standalone issue queue as embedded exec records.
+// insertTriagedFixTask is implemented on the facade: a triaged fix
+// lands as an embedded exec record in the current milestone's task
+// list, like any other delivery task (owner model, 2026-12-19).
 const SPEC_OWNED_FIELDS = new Set([
   'taskKind', 'title', 'intent', 'parentId', 'dependsOn', 'interfaceIds',
-  'featureId', 'executionMode', 'acceptanceCriteria', 'testStrategy',
-  'logicalRefs', 'milestoneId', 'unifiedTaskSchemaVersion',
+  'featureId', 'checkIds', 'executionMode', 'acceptanceCriteria', 'testStrategy',
+  'logicalRefs', 'milestoneId', 'unifiedTaskSchemaVersion', 'insertedDependsOn',
 ]);
 
 export class VersionedTaskStore {
@@ -167,11 +169,14 @@ export class VersionedTaskStore {
     });
   }
 
-  // Issue queue (owner model, 2026-10-31): a TL-triaged fix becomes a
-  // standalone embedded exec task in the issue queue - never a spec
-  // node, never adopted into the task tree at the next version. Issue
-  // records themselves live in the runtime store (the live issue path);
-  // only the fix task lands on the versioned side.
+  // Triaged fix (owner model, 2026-12-19): the fix is a general
+  // delivery task inserted into the current milestone's task list as
+  // an embedded exec record - no issue queue, no queue field. The TL
+  // decides where it lands: beforeTaskIds targets that have not
+  // finished gain the fix as a prerequisite (spec tasks record the
+  // edge as insertedDependsOn on their exec record, so the spec's own
+  // dependsOn stays version-owned; effectiveTasks unions the two).
+  // Milestone/feature placement follows triaged-fix.js.
   insertTriagedFixTask({ projectId, issueId, actor, task, beforeTaskIds = [] }) {
     if (actor !== 'tech_lead') throw new Error('FIX_TASK_REQUIRES_TECH_LEAD');
     if (!this.runtime.getProject(projectId)) throw new Error('unknown project');
@@ -187,18 +192,38 @@ export class VersionedTaskStore {
       if (dep === task.id) throw new Error('fix task cannot depend on itself');
       if (!this.getTask(dep)) throw new Error(`unknown dependency: ${dep}`);
     }
+    const beforeTasks = beforeTaskIds.map(id => {
+      if (id === task.id) throw new Error('fix task cannot be inserted before itself');
+      const target = this.getTask(id);
+      if (!target || target.projectId !== projectId) throw new Error(`unknown insertion target: ${id}`);
+      return target;
+    });
+    const placement = resolveTriagedFixPlacement({
+      task, beforeTasks, deliveryTasks: this.listTasksByScope(projectId, 'delivery'),
+    });
+    assertNoInsertionCycle({
+      fixId: task.id, fixDependsOn: task.dependsOn ?? [],
+      parentId: placement.parentId, beforeTasks, allTasks: this.listAllTasks(projectId),
+    });
     const refs = [...new Set([...(task.issueRefs ?? []), issueId])];
+    const { queue: _queue, ownerMilestoneId: _om, ownerFeatureId: _of, ...taskSpec } = structuredClone(task);
+    const { queue: _inputQueue, ...taskInput } = taskSpec.input ?? {};
     const fix = {
-      ...structuredClone(task), projectId,
+      ...taskSpec, projectId,
       taskKind: task.taskKind ?? 'FEATURE_TASK', issueRefs: refs,
-      parentId: null, milestoneId: null, queue: 'issue',
+      parentId: placement.parentId, milestoneId: placement.milestoneId,
+      featureId: placement.featureId, checkIds: placement.checkIds,
       stage: task.stage ?? (task.taskKind === 'ART_TASK' ? 'artist' : 'developer'), state: task.state ?? 'READY', execution: task.execution ?? null,
-      input: { ...(task.input ?? {}), issueRefs: refs, queue: 'issue' },
-      history: [...(task.history ?? []), { type: 'TL_INSERT_FIX_TASK', issueId, at: new Date().toISOString() }],
+      input: { ...taskInput, issueRefs: refs },
+      history: [...(task.history ?? []), { type: 'TL_INSERT_FIX_TASK', issueId, milestoneId: placement.milestoneId, insertedBefore: beforeTaskIds, at: new Date().toISOString() }],
     };
     const entryStage = fix.taskKind === 'ART_TASK' ? 'artist' : 'developer';
     if (fix.state !== 'READY' || fix.stage !== entryStage || fix.execution) throw new Error(`fix task must start READY/${entryStage}`);
     const created = this.createTask(fix);
+    for (const target of beforeTasks) {
+      if (TERMINAL_TASK_STATES.has(target.state)) continue;
+      this.#wireInsertedPrerequisite(target, fix.id);
+    }
     const assignedTaskIds = [...new Set([...(issue.assignedTaskIds ?? []), fix.id])];
     this.runtime.updateIssue(issueId, {
       state: 'ASSIGNED', assignedTaskIds,
@@ -207,9 +232,39 @@ export class VersionedTaskStore {
     return created;
   }
 
+  // Record fixId as a prerequisite of target, wherever target lives:
+  // an embedded exec task or a runtime task takes a plain dependsOn;
+  // a spec task takes insertedDependsOn on its exec record (seeded
+  // with the effective execution face when none exists yet).
+  #wireInsertedPrerequisite(target, fixId) {
+    const exec = this.versioned.getExecTask(target.id);
+    if (exec?.embedded) {
+      const dependsOn = [...new Set([...(target.dependsOn ?? []), fixId])];
+      this.versioned.updateExecTask(target.id, { dependsOn });
+      return;
+    }
+    if (this.#isVersionedTask(target.id)) {
+      const insertedDependsOn = [...new Set([...(exec?.data?.insertedDependsOn ?? []), fixId])];
+      if (exec) {
+        this.versioned.updateExecTask(target.id, { insertedDependsOn });
+      } else {
+        this.versioned.upsertExecTask({
+          id: target.id, projectId: target.projectId, insertedDependsOn,
+          state: target.state, stage: target.stage,
+          history: target.history ?? [], execution: target.execution ?? null,
+          artifacts: target.artifacts ?? null,
+        }, { embedded: false });
+      }
+      return;
+    }
+    const fresh = this.runtime.getTask(target.id);
+    const dependsOn = [...new Set([...(fresh.dependsOn ?? []), fixId])];
+    this.runtime.updateTask(target.id, fresh.version, { dependsOn });
+  }
+
   // Same rule as the runtime store, evaluated over the merged task view
-  // so fixes living in the issue queue (embedded exec records) resolve
-  // their issues when they finish.
+  // so fixes living as embedded exec records resolve their issues when
+  // they finish.
   reconcileAssignedIssues(projectId) {
     const resolved = [];
     for (const issue of this.runtime.listIssues(projectId, { states: ['ASSIGNED'] })) {

@@ -125,19 +125,26 @@ test('standalone runtime wraps versioned projects in the facade and sees the pro
   assert.equal(runtime.store.getTask('f-1').milestoneId, 'm-1');
 });
 
-test('facade routes triaged fixes into the issue queue and resolves the issue on completion', (t) => {
+test('facade inserts triaged fixes into the current milestone list and resolves the issue on completion', (t) => {
   const { runtime, seed, facade } = makeFacade(t);
   seedAndPromote(seed);
   const issue = runtime.createIssue({ projectId: 'proj', title: 'Crash on save', description: 'Boom' });
   const fix = facade.insertTriagedFixTask({
     projectId: 'proj', issueId: issue.id, actor: 'tech_lead',
-    task: { id: 'fix-1', taskKind: 'FEATURE_TASK', title: 'Fix crash', dependsOn: [] },
+    task: { id: 'fix-1', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Fix crash', dependsOn: [] },
     beforeTaskIds: ['f-1'],
   });
-  assert.equal(fix.queue, 'issue');
-  assert.equal(fix.milestoneId, null);
-  // The fix is an embedded queue item on the versioned side: no runtime
-  // row, and the prod spec (the task tree) is untouched.
+  // General task in f-1's milestone list: no queue field, feature and
+  // checks declared, and f-1 now waits for the fix.
+  assert.equal(fix.queue, undefined);
+  assert.equal(fix.milestoneId, 'm-1');
+  assert.equal(fix.parentId, 'm-1');
+  assert.equal(fix.featureId, 'feature.alpha');
+  assert.deepEqual(fix.checkIds, ['c1']);
+  assert.deepEqual(facade.getTask('f-1').dependsOn, ['fix-1']);
+  // The fix is an embedded exec record on the versioned side: no
+  // runtime row, and the prod spec (the task tree) is untouched - the
+  // insertion edge lives on f-1's exec record, not in its spec.
   assert.equal(runtime.getTask('fix-1'), null);
   assert.deepEqual(seed.listSpecTasks(1).map(x => x.id).sort(), ['f-1', 'm-1']);
   assert.equal(runtime.getIssue(issue.id).state, 'ASSIGNED');
@@ -145,6 +152,24 @@ test('facade routes triaged fixes into the issue queue and resolves the issue on
   facade.updateTask('fix-1', live.version, { state: 'DONE', stage: 'reviewer' });
   assert.deepEqual(facade.reconcileAssignedIssues('proj'), [issue.id]);
   assert.equal(runtime.getIssue(issue.id).state, 'RESOLVED');
+  // A finished target is skipped (no edge rewired onto DONE work), an
+  // unknown target is refused, and a cycle-closing insertion is refused.
+  const issue2 = runtime.createIssue({ projectId: 'proj', title: 'Second', description: 'Boom again' });
+  const fix2 = facade.insertTriagedFixTask({
+    projectId: 'proj', issueId: issue2.id, actor: 'tech_lead',
+    task: { id: 'fix-2', taskKind: 'FEATURE_TASK', title: 'Fix again', dependsOn: [] },
+    beforeTaskIds: ['fix-1'],
+  });
+  assert.equal(fix2.milestoneId, 'm-1');
+  assert.deepEqual(facade.getTask('fix-1').dependsOn, []);
+  assert.throws(() => facade.insertTriagedFixTask({
+    projectId: 'proj', issueId: issue2.id, actor: 'tech_lead',
+    task: { id: 'fix-3', title: 'Nope', dependsOn: [] }, beforeTaskIds: ['no-such-task'],
+  }), /unknown insertion target: no-such-task/);
+  assert.throws(() => facade.insertTriagedFixTask({
+    projectId: 'proj', issueId: issue2.id, actor: 'tech_lead',
+    task: { id: 'fix-4', title: 'Cycle', dependsOn: ['f-1'] }, beforeTaskIds: ['f-1'],
+  }), /dependency cycle/);
 });
 
 test('facade featureDepths: prod contract tree depths, root is 1', (t) => {

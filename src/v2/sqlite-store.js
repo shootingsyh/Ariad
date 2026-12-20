@@ -6,6 +6,7 @@ import { isApprovalGateTask, developerTaskPolicyFailure } from './developer-task
 import { controlTaskPolicyFailure, isDeliveryKind, scopeOfTask, TASK_KINDS } from './control-task-policy.js';
 import { notifyHumanAttentionTransition } from './notifications.js';
 import { resolveReplannedTasks } from './replan-resolution.js';
+import { resolveTriagedFixPlacement, assertNoInsertionCycle, TERMINAL_TASK_STATES } from './triaged-fix.js';
 
 function encode(value) {
   return JSON.stringify(value ?? null);
@@ -322,7 +323,12 @@ export class SQLiteV2Store {
     return this.#insertTask(task);
   }
 
-  // TL-only dynamic graph maintenance. Never rewrite running or completed tasks.
+  // TL-only dynamic graph maintenance. A triaged fix is a general
+  // delivery task inserted into the current milestone's task list
+  // (owner model, 2026-12-19) - no issue queue, no queue field. The
+  // TL decides where it lands: beforeTaskIds targets that have not
+  // finished gain the fix as a dependsOn prerequisite. Milestone /
+  // feature placement follows triaged-fix.js.
   insertTriagedFixTask({ projectId, issueId, actor, task, beforeTaskIds = [] }) {
     if (actor !== 'tech_lead') throw new Error('FIX_TASK_REQUIRES_TECH_LEAD');
     if (!this.getProject(projectId)) throw new Error('unknown project');
@@ -334,26 +340,41 @@ export class SQLiteV2Store {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       if (this.getTask(task.id)) throw new Error('fix task id already exists');
-      // Issue queue (owner model, 2026-10-31): a triaged fix is a
-      // standalone queue item parallel to the milestone task tree. It is
-      // NOT inserted into the tree - no dependency surgery on other
-      // tasks, no milestone ownership, no adoption into later versions.
-      // beforeTaskIds remains a triage record only; ordering comes from
-      // the scheduler, which drains the issue queue before milestone
-      // work. The fix's own dependsOn is honored as authored.
       for (const dep of task.dependsOn ?? []) {
         if (dep === task.id) throw new Error('fix task cannot depend on itself');
         if (!this.getTask(dep)) throw new Error(`unknown dependency: ${dep}`);
       }
+      const beforeTasks = beforeTaskIds.map(id => {
+        if (id === task.id) throw new Error('fix task cannot be inserted before itself');
+        const target = this.getTask(id);
+        if (!target || target.projectId !== projectId) throw new Error(`unknown insertion target: ${id}`);
+        return target;
+      });
+      const placement = resolveTriagedFixPlacement({
+        task, beforeTasks, deliveryTasks: this.listTasksByScope(projectId, 'delivery'),
+      });
+      assertNoInsertionCycle({
+        fixId: task.id, fixDependsOn: task.dependsOn ?? [],
+        parentId: placement.parentId, beforeTasks, allTasks: this.listAllTasks(projectId),
+      });
       const refs = [...new Set([...(task.issueRefs ?? []), issueId])];
-      const fix = normalizeTask({ ...task, projectId, taskKind: task.taskKind ?? TASK_KINDS.FEATURE_TASK, issueRefs: refs,
+      const { queue: _queue, ownerMilestoneId: _om, ownerFeatureId: _of, ...taskSpec } = structuredClone(task);
+      const { queue: _inputQueue, ...taskInput } = taskSpec.input ?? {};
+      const fix = normalizeTask({ ...taskSpec, projectId, taskKind: task.taskKind ?? TASK_KINDS.FEATURE_TASK, issueRefs: refs,
         stage: task.stage ?? (task.taskKind === TASK_KINDS.ART_TASK ? 'artist' : 'developer'),
-        parentId: null, milestoneId: null, queue: 'issue',
-        input: { ...(task.input ?? {}), issueRefs: refs, queue: 'issue' },
-        history: [...(task.history ?? []), { type: 'TL_INSERT_FIX_TASK', issueId, at: new Date().toISOString() }] });
+        parentId: placement.parentId, milestoneId: placement.milestoneId,
+        featureId: placement.featureId, checkIds: placement.checkIds,
+        input: { ...taskInput, issueRefs: refs },
+        history: [...(task.history ?? []), { type: 'TL_INSERT_FIX_TASK', issueId, milestoneId: placement.milestoneId, insertedBefore: beforeTaskIds, at: new Date().toISOString() }] });
       const entryStage = fix.taskKind === TASK_KINDS.ART_TASK ? 'artist' : 'developer';
       if (fix.state !== 'READY' || fix.stage !== entryStage || fix.execution) throw new Error(`fix task must start READY/${entryStage}`);
       const created = this.#insertTask(fix);
+      for (const target of beforeTasks) {
+        if (TERMINAL_TASK_STATES.has(target.state)) continue;
+        const fresh = this.getTask(target.id);
+        const dependsOn = [...new Set([...(fresh.dependsOn ?? []), fix.id])];
+        this.updateTask(target.id, fresh.version, { dependsOn });
+      }
       const assignedTaskIds = [...new Set([...(issue.assignedTaskIds ?? []), fix.id])];
       this.updateIssue(issueId, { state: 'ASSIGNED', assignedTaskIds,
         triage: { ...(issue.triage ?? {}), disposition: 'ASSIGNED', decidedBy: 'tech_lead', insertedBefore: beforeTaskIds } });

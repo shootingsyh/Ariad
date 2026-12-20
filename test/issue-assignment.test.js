@@ -49,7 +49,7 @@ test('evaluateIssueAssignment: claim resolving in the draft passes (tree route)'
   assert.equal(v.ok, true);
 });
 
-test('evaluateIssueAssignment: claim resolving among live tasks passes (issue-queue route)', () => {
+test('evaluateIssueAssignment: claim resolving among live tasks passes (insert route)', () => {
   const v = evaluateIssueAssignment({
     requests: REQ,
     authorshipResults: authored({ issueDispositions: [{ issueId: ISSUE, disposition: 'ACCEPTED_VALID_DEFECT', assignedTaskIds: ['fix-troops-down'] }] }),
