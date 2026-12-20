@@ -22,12 +22,12 @@ test('dispatcher preserves RESULT_READY -> READY stage advancement', async () =>
   };
   const roles = { get: name => {
     assert.ok(['developer', 'reviewer'].includes(name));
-    return { transition: () => ({ stage: 'test_engineer', state: 'READY' }) };
+    return { transition: () => ({ stage: 'reviewer', state: 'READY' }) };
   } };
   await new RoleResultDispatcher({ store, roles }).advanceResults('P');
   assert.equal(updates.length, 1);
   assert.equal(updates[0].state, 'READY');
-  assert.equal(updates[0].stage, 'test_engineer');
+  assert.equal(updates[0].stage, 'reviewer');
   assert.equal(updates[0].execution, null);
 });
 

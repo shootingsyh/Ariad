@@ -18,7 +18,7 @@ test('developer requires actual milestone delivery work; milestone-labelled appr
   assert.equal(developerTaskPolicyFailure({ taskKind:'MILESTONE_TASK', stage:'developer', milestoneId:'V2.GATE' }), 'DEVELOPER_CANNOT_EXECUTE_APPROVAL_GATE');
   assert.equal(isApprovalGateTask({milestoneId:'V2.GATE'}), true);
   assert.equal(isApprovalGateTask({taskKind:'approval_gate'}), true);
-  assert.equal(developerTaskPolicyFailure({taskKind:'MILESTONE_TASK',stage:'tester',milestoneId:'V2.GATE'}),null);
+  assert.equal(developerTaskPolicyFailure({taskKind:'MILESTONE_TASK',stage:'reviewer',milestoneId:'V2.GATE'}),null);
 });
 test('delivery compiler rejects V2 approval gate rather than silently assigning developer', () => {
   const dir=mkdtempSync(join(tmpdir(),'ariad-dev-policy-'));

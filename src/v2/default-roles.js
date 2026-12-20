@@ -114,7 +114,7 @@ export function pmRevisionRoundsSinceAcceptance(store, projectId) {
 import { pmEscalationHasQuestions, taskHasArtistFlow, flowTasks, latestRoleResult, predecessorResults, failureCount, roleSealFailureCount, strategyEpoch, planningSkipIds, planningPhaseSkipIds, planningBatchRequests, isTakeoverPlanningTask, iterationRequest, debugHoldPending } from './planning-helpers.js';
 import { authorshipResultsForBatch } from './sweep-accounting.js';
 import { evaluateIssueAssignment } from './issue-assignment.js';
-import { ARTIST_PROMPT, CODE_NAVIGATION_PROMPT, DEVELOPER_REUSE_PROMPT, TESTER_REUSE_PROMPT, REVIEWER_FRESH_EVIDENCE_PROMPT, deliveryRoleSuffix, plannerPrompt, criticPrompt, planPayloadFromStore } from './role-prompts.js';
+import { ARTIST_PROMPT, CODE_NAVIGATION_PROMPT, DEVELOPER_REUSE_PROMPT, REVIEWER_FRESH_EVIDENCE_PROMPT, deliveryRoleSuffix, plannerPrompt, criticPrompt, planPayloadFromStore } from './role-prompts.js';
 export function createDefaultV2Roles({
   store,
   providerId = 'pi-agent-session',
@@ -892,7 +892,7 @@ export function createDefaultV2Roles({
 
   const prepareLlm = (task, v2Prompt, extra = {}) => {
     const executionMetadata = executionMetadataFor(task);
-    const sharedDeliveryContext = ['developer', 'test_engineer', 'tester', 'reviewer'].includes(task.stage);
+    const sharedDeliveryContext = ['developer', 'reviewer'].includes(task.stage);
     const roleBoundaryContext = null; // file-bundle boundary context retired with the legacy pipeline; contracts live in the DB spec.
     const taskArtifact = sharedDeliveryContext
       ? buildTaskContextArtifact({ task, boundaryContext: roleBoundaryContext, artifactRoot })
@@ -1120,7 +1120,7 @@ export function createDefaultV2Roles({
         CODE_NAVIGATION_PROMPT,
         deliveryRoleSuffix('developer'),
       ].join('\n\n')),
-      transition: () => ({ stage: 'test_engineer', state: 'READY' }),
+      transition: () => ({ stage: 'reviewer', state: 'READY' }),
       async afterPersist({ task, result }) {
         const issueFollowUp = processDiscoveredIssues(task, result);
         if (issueFollowUp) return issueFollowUp;
@@ -1129,57 +1129,6 @@ export function createDefaultV2Roles({
           runAutomatedRegression({ workspace, artifactRoot, task, developerResult: result });
         }
         return sealFollowUp;
-      },
-    },
-
-    test_engineer: {
-      prepare: ({ task }) => prepareLlm(task, [CODE_NAVIGATION_PROMPT, deliveryRoleSuffix('test_engineer')].join('\n\n')),
-      transition: ({ task, result }) => {
-        if (result.outcome !== 'PASS') return failureCount(task) >= 3
-          ? { stage: 'project_debugger', state: 'READY' }
-          : { stage: 'developer', state: 'READY' };
-        const plan = result.result?.testPlan;
-        const criteria = acceptanceCriterionIds(task);
-        const cases = plan?.testCases;
-        const valid = Array.isArray(cases) && cases.length > 0
-          && cases.every(c => c && typeof c.entry === 'string' && c.entry.length > 0
-            && typeof c.command === 'string' && c.command.length > 0
-            && Array.isArray(c.covers) && Array.isArray(c.executionScope))
-          && criteria.every(id => cases.some(c => c.covers.includes(id)));
-        if (!valid) return { stage: 'project_debugger', state: 'READY' };
-        return { stage: 'tester', state: 'READY' };
-      },
-      async afterPersist({ task, result }) {
-        return processDiscoveredIssues(task, result);
-      },
-    },
-
-    tester: {
-      prepare: ({ task }) => {
-        const approved = [...(task.history ?? [])].reverse().find(h => h.type === 'ROLE_RESULT' && h.role === 'test_engineer' && h.outcome === 'PASS');
-        if (!approved?.result?.testPlan?.testCases?.length) throw new Error('TEST_PLAN_MISSING: tester cannot start without Test Engineer plan');
-        return prepareLlm(task, [
-        TESTER_REUSE_PROMPT,
-        deliveryRoleSuffix('tester'),
-      ].join('\n\n'), {
-        evidenceArtifactRoot: artifactRoot ? resolve(artifactRoot, 'tester') : null,
-        approvedTestPlan: approved.result.testPlan,
-      });
-      },
-      transition: ({ task, result }) => {
-        if (result.outcome === 'PASS') return { stage: 'reviewer', state: 'READY' };
-        if (result.outcome === 'NOT_PASS') {
-          if (result.result?.testPlanInvalid === true) return { stage: 'test_engineer', state: 'READY' };
-          return failureCount(task) >= 3
-            ? { stage: 'project_debugger', state: 'READY' }
-            : { stage: 'developer', state: 'READY' };
-        }
-        return { stage: 'project_debugger', state: 'READY' };
-      },
-      async afterPersist({ task, result }) {
-        const issueFollowUp = processDiscoveredIssues(task, result);
-        if (issueFollowUp) return issueFollowUp;
-        return sealAfterPersist('tester', task, result);
       },
     },
 

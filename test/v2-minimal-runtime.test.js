@@ -28,18 +28,11 @@ function roles() {
   registry.register('developer', {
     prepare: ({ task }) => ({ provider: 'fake', prompt: `develop ${task.id}`, resources: ['gpu'] }),
     transition: ({ result }) => result.outcome === 'PASS'
-      ? { stage: 'tester', state: 'READY' }
-      : { stage: 'developer', state: 'READY' },
-  });
-  registry.register('test_engineer', {prepare: ({task}) => ({provider:'fake',prompt:'plan tests',resources:['gpu']}),transition:()=>({stage:'tester',state:'READY'})});
-  registry.register('tester', {
-    prepare: ({ task }) => ({ provider: 'fake', prompt: `test ${task.id}`, resources: ['gpu'] }),
-    transition: ({ result }) => result.outcome === 'PASS'
       ? { stage: 'reviewer', state: 'READY' }
       : { stage: 'developer', state: 'READY' },
   });
   registry.register('reviewer', {
-    prepare: ({ task }) => ({ provider: 'fake', prompt: `review ${task.id}`, resources: [] }),
+    prepare: ({ task }) => ({ provider: 'fake', prompt: `review ${task.id}`, resources: ['gpu'] }),
     transition: ({ result }) => result.outcome === 'PASS'
       ? { stage: 'reviewer', state: 'DONE' }
       : { stage: 'developer', state: 'READY' },
@@ -88,7 +81,7 @@ function fakeProvider() {
   };
 }
 
-test('v2 drives one durable task through developer, tester, reviewer using task history only', async () => {
+test('v2 drives one durable task through developer, reviewer using task history only', async () => {
   const { dir, file } = tempDb();
   try {
     const store = new SQLiteV2Store(file);
@@ -119,19 +112,8 @@ test('v2 drives one durable task through developer, tester, reviewer using task 
 
     await scheduler.tick('P1');
     task = store.getTask('T1');
-    assert.equal(task.stage, 'test_engineer');
+    assert.equal(task.stage, 'reviewer');
     assert.equal(task.state, 'WORKING');
-
-    provider.complete(task.execution.externalId, {result:{testPlan:{testCases:[{entry:'fixture',command:'node --test',covers:[],executionScope:[]}]}}});
-    await supervisor.audit('P1');
-    await scheduler.tick('P1');
-    task = store.getTask('T1');
-    assert.equal(task.stage, 'tester');
-    assert.equal(task.state, 'WORKING');
-    provider.complete(task.execution.externalId);
-    await supervisor.audit('P1');
-    await scheduler.tick('P1');
-    task = store.getTask('T1');
     assert.equal(task.stage, 'reviewer');
     assert.equal(task.state, 'WORKING');
 
@@ -140,7 +122,7 @@ test('v2 drives one durable task through developer, tester, reviewer using task 
     await scheduler.tick('P1');
     task = store.getTask('T1');
     assert.equal(task.state, 'DONE');
-    assert.equal(task.history.filter(x => x.type === 'ROLE_RESULT').length, 4);
+    assert.equal(task.history.filter(x => x.type === 'ROLE_RESULT').length, 2);
     assert.deepEqual(task.artifacts, ['review.txt']);
     store.close();
   } finally {
@@ -174,7 +156,7 @@ test('scheduler follows dependency topology and one-GPU capacity', async () => {
     await supervisor.audit('P2');
     await scheduler.tick('P2');
     a = store.getTask('A');
-    assert.equal(a.stage, 'test_engineer');
+    assert.equal(a.stage, 'reviewer');
     assert.equal(a.state, 'WORKING');
     assert.equal(store.getTask('B').state, 'READY');
     assert.equal(store.getTask('C').state, 'READY');
@@ -388,12 +370,12 @@ test('role-result-tool attempts cannot succeed from provider terminal completion
     store.createTask({ taskKind: 'MILESTONE_TASK',
       id: 'T-tool-only',
       projectId: 'P-tool-only',
-      stage: 'tester',
+      stage: 'reviewer',
       state: 'WORKING',
       execution: {
         provider: 'fake',
         externalId: 'terminal-pass',
-        attemptId: 'P-tool-only:T-tool-only:tester:1',
+        attemptId: 'P-tool-only:T-tool-only:reviewer:1',
         completionProtocol: 'role_result_tool',
         protocolVersion: 'role-result-v2',
         resources: [],
@@ -433,20 +415,20 @@ test('manual system recovery resets the consecutive system-failure window', asyn
     store.createTask({ taskKind: 'MILESTONE_TASK',
       id: 'T-recovery-window',
       projectId: 'P-recovery-window',
-      stage: 'tester',
+      stage: 'reviewer',
       state: 'WORKING',
       execution: {
         provider: 'fake',
         externalId: 'terminal-pass',
-        attemptId: 'P-recovery-window:T-recovery-window:tester:3',
+        attemptId: 'P-recovery-window:T-recovery-window:reviewer:3',
         completionProtocol: 'role_result_tool',
         protocolVersion: 'role-result-v2',
         resources: [],
       },
       history: [
-        { type: 'SYSTEM_INTERRUPTION', role: 'tester', failure: 'OLD_FAILURE_1' },
-        { type: 'SYSTEM_INTERRUPTION', role: 'tester', failure: 'OLD_FAILURE_2' },
-        { type: 'SYSTEM_RECOVERY', role: 'tester', reason: 'MANUAL_RESUME_AFTER_FAILED_PROJECT' },
+        { type: 'SYSTEM_INTERRUPTION', role: 'reviewer', failure: 'OLD_FAILURE_1' },
+        { type: 'SYSTEM_INTERRUPTION', role: 'reviewer', failure: 'OLD_FAILURE_2' },
+        { type: 'SYSTEM_RECOVERY', role: 'reviewer', reason: 'MANUAL_RESUME_AFTER_FAILED_PROJECT' },
       ],
     });
 
@@ -477,23 +459,23 @@ test('supervisor recovers an orphaned WORKING task that already has a sealed rol
     store.createTask({ taskKind: 'MILESTONE_TASK',
       id: 'T-role-tool',
       projectId: 'P-role-tool',
-      stage: 'tester',
+      stage: 'reviewer',
       state: 'WORKING',
       execution: {
         provider: 'fake',
         externalId: 'would-return-prose',
-        attemptId: 'P-role-tool:T-role-tool:tester:1',
+        attemptId: 'P-role-tool:T-role-tool:reviewer:1',
         resources: ['gpu'],
       },
       history: [{
         type: 'ROLE_RESULT',
-        role: 'tester',
+        role: 'reviewer',
         outcome: 'PASS',
         summary: 'Fresh verification passed.',
         keyPoints: ['all acceptance checks passed'],
         artifacts: ['evidence.json'],
         result: { evidence: 'fresh' },
-        attemptId: 'P-role-tool:T-role-tool:tester:1',
+        attemptId: 'P-role-tool:T-role-tool:reviewer:1',
         source: 'role_result_tool',
       }],
     });
@@ -536,12 +518,12 @@ test('supervisor re-checks durable role-tool result committed during provider po
     store.createTask({ taskKind: 'MILESTONE_TASK',
       id: 'T-role-tool-race',
       projectId: 'P-role-tool-race',
-      stage: 'tester',
+      stage: 'reviewer',
       state: 'WORKING',
       execution: {
         provider: 'fake',
         externalId: 'run-race',
-        attemptId: 'P-role-tool-race:T-role-tool-race:tester:1',
+        attemptId: 'P-role-tool-race:T-role-tool-race:reviewer:1',
         resources: [],
       },
     });
@@ -553,13 +535,13 @@ test('supervisor re-checks durable role-tool result committed during provider po
         const current = store.getTask('T-role-tool-race');
         store.appendTaskHistory('T-role-tool-race', current.version, {
           type: 'ROLE_RESULT',
-          role: 'tester',
+          role: 'reviewer',
           outcome: 'PASS',
           summary: 'Submitted while poll was waiting.',
           keyPoints: [],
           artifacts: [],
           result: { evidence: 'fresh' },
-          attemptId: 'P-role-tool-race:T-role-tool-race:tester:1',
+          attemptId: 'P-role-tool-race:T-role-tool-race:reviewer:1',
           source: 'role_result_tool',
         });
         return { state: 'FAILED', failure: 'INVALID_ROLE_RESULT: trailing prose' };
@@ -644,7 +626,7 @@ test('default runtime keeps only PM Tech Lead and Project Debugger persistent', 
   assert.equal(registry.tech_lead.sessionPolicy, 'fresh');
   assert.equal(registry.project_debugger.sessionPolicy, 'persistent');
   assert.equal(registry.developer.sessionPolicy, undefined);
-  assert.equal(registry.tester.sessionPolicy, undefined);
+  assert.equal(registry.reviewer.sessionPolicy, undefined);
   assert.equal(registry.reviewer.sessionPolicy, undefined);
 });
 
@@ -987,7 +969,7 @@ test('scheduler persists a stable attempt identity before provider start', async
           modelRef: 'fake/model',
         },
       }),
-      transition: () => ({ stage: 'tester', state: 'READY' }),
+      transition: () => ({ stage: 'reviewer', state: 'READY' }),
     });
     const scheduler = new V2Scheduler({
       store,
@@ -1026,9 +1008,6 @@ test('default delivery roles are reuse-first but require fresh verification evid
     });
     const task = store.getTask('T-reuse');
     assert.match(definitions.developer.prepare({ task }).context.roleProtocol, /reuse\/fix\/extend/i);
-    assert.throws(() => definitions.tester.prepare({ task }), /TEST_PLAN_MISSING/);
-    const approved = store.appendTaskHistory(task.id, task.version, {type:'ROLE_RESULT',role:'test_engineer',outcome:'PASS',result:{testPlan:{testCases:[{entry:'fixture',command:'node --test',covers:[],executionScope:[]}]}}});
-    assert.match(definitions.tester.prepare({ task: approved }).context.roleProtocol, /fresh execution evidence/i);
     assert.match(definitions.reviewer.prepare({ task }).context.roleProtocol, /fresh evidence/i);
     store.close();
   } finally {
@@ -1525,7 +1504,7 @@ test('unified Project Debugger hands operator-required runtime failures to a hum
       id: 'T-runtime',
       projectId: 'P-runtime-debug',
       scope: 'delivery',
-      stage: 'tester',
+      stage: 'reviewer',
       state: 'SYSTEM_BLOCKED',
     });
     store.createTask({ taskKind: 'DIAGNOSTIC',
@@ -1578,7 +1557,7 @@ test('unified Project Debugger auto-carries a runtime diagnosis into a developer
       id: 'T-carry',
       projectId: 'P-runtime-carry',
       scope: 'delivery',
-      stage: 'tester',
+      stage: 'reviewer',
       state: 'SYSTEM_BLOCKED',
     });
     store.createTask({ taskKind: 'DIAGNOSTIC',
@@ -1674,7 +1653,7 @@ test('PM is the only business role that may create a human-decision gate', () =>
   try {
     const store = new SQLiteV2Store(file);
     store.createProject({ id: 'P-routing' });
-    store.createTask({ taskKind: 'MILESTONE_TASK', id: 'T-routing', projectId: 'P-routing', stage: 'tester' });
+    store.createTask({ taskKind: 'MILESTONE_TASK', id: 'T-routing', projectId: 'P-routing', stage: 'reviewer' });
     const planningRequests = [];
     const definitions = createDefaultV2Roles({
       store,
@@ -1988,8 +1967,8 @@ test('delivery role reports cross-scope issue without blocking source task', asy
         return store.createIssue({ projectId: 'P-cross-scope', id: 'issue:P-cross-scope:ch21', ...issue });
       },
     });
-    const followUp = await definitions.tester.afterPersist({
-      task: { id: 'regression-m4', projectId: 'P-cross-scope', stage: 'tester', history: [] },
+    const followUp = await definitions.reviewer.afterPersist({
+      task: { id: 'regression-m4', projectId: 'P-cross-scope', stage: 'reviewer', history: [] },
       result: {
         outcome: 'PASS',
         result: {
@@ -2006,7 +1985,7 @@ test('delivery role reports cross-scope issue without blocking source task', asy
     });
     assert.equal(reported.length, 1);
     assert.equal(reported[0].sourceTaskId, 'regression-m4');
-    assert.equal(reported[0].reportedBy, 'tester');
+    assert.equal(reported[0].reportedBy, 'reviewer');
     assert.equal(followUp?.patch?.state, undefined);
   } finally {
     store.close();
@@ -2022,9 +2001,9 @@ test('previously reported issue cannot veto source task PASS before TL triage', 
     store.createIssue({
       projectId: 'P-early-issue',
       id: 'issue:P-early-issue:blocker',
-      source: { kind: 'internal-role', ref: 'T1:tester' },
+      source: { kind: 'internal-role', ref: 'T1:reviewer' },
       sourceTaskId: 'T1',
-      reportedBy: 'tester',
+      reportedBy: 'reviewer',
       title: 'Early blocker',
       description: 'Reported before terminal role result.',
       blocking: true,
@@ -2036,8 +2015,8 @@ test('previously reported issue cannot veto source task PASS before TL triage', 
       artifactRoot: dir,
       reportIssue: issue => store.createIssue({ projectId: 'P-early-issue', ...issue }),
     });
-    const followUp = await definitions.tester.afterPersist({
-      task: { id: 'T1', projectId: 'P-early-issue', stage: 'tester', history: [] },
+    const followUp = await definitions.reviewer.afterPersist({
+      task: { id: 'T1', projectId: 'P-early-issue', stage: 'reviewer', history: [] },
       result: { outcome: 'PASS', result: { criteria: [], interfaceVerifications: [] } },
     });
     assert.equal(followUp?.patch?.state, undefined);
@@ -2085,7 +2064,7 @@ test('TL routes triaged fix into the issue queue without touching the delivery D
     store.createTask({ taskKind: 'MILESTONE_TASK', id: 'next', projectId: 'P-insert', state: 'READY', dependsOn: ['active'] });
     const issue = store.createIssue({ projectId: 'P-insert', title: 'Independent regression', description: 'Needs fix' });
     const before = store.getTask('active');
-    assert.throws(() => store.insertTriagedFixTask({ projectId: 'P-insert', issueId: issue.id, actor: 'tester', task: { id: 'fix' } }), /REQUIRES_TECH_LEAD/);
+    assert.throws(() => store.insertTriagedFixTask({ projectId: 'P-insert', issueId: issue.id, actor: 'reviewer', task: { id: 'fix' } }), /REQUIRES_TECH_LEAD/);
     // Former cycle case: a fix may depend on 'next' without creating a
     // cycle, because nothing in the tree is rewired to depend on the fix.
     store.insertTriagedFixTask({ projectId: 'P-insert', issueId: issue.id, actor: 'tech_lead', task: { id: 'fix2', title: 'Dependent fix', dependsOn: ['next'] }, beforeTaskIds: ['next'] });

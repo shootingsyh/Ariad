@@ -48,7 +48,7 @@ test('milestone executor: guided retry on an escalated task returns to developer
 });
 
 test('default roles: guided retry routes the blocked task back to developer with guidance', () => {
-  const blockedTask = { id: 'B', projectId: 'P', taskKind: 'FEATURE_TASK', stage: 'tester', state: 'SYSTEM_BLOCKED', version: 7, input: {}, history: [] };
+  const blockedTask = { id: 'B', projectId: 'P', taskKind: 'FEATURE_TASK', stage: 'reviewer', state: 'SYSTEM_BLOCKED', version: 7, input: {}, history: [] };
   let routed = null;
   const store = {
     getTask: id => (id === 'B' ? blockedTask : null),

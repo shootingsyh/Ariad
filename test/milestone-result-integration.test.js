@@ -26,12 +26,7 @@ function run(stage, outcome, extra = {}) {
 test('milestone developer result uses DSL in scheduler adapter', async () => {
   const task = await run('developer', 'PASS');
   assert.equal(task.state, 'READY');
-  assert.equal(task.stage, 'test_engineer');
-});
-test('milestone tester plan invalidation returns to test engineer', async () => {
-  const task = await run('tester', 'NOT_PASS', { result: { testPlanInvalid: true } });
-  assert.equal(task.state, 'READY');
-  assert.equal(task.stage, 'test_engineer');
+  assert.equal(task.stage, 'reviewer');
 });
 test('milestone developer failed attempt cannot silently advance', async () => {
   const task = await run('developer', 'NOT_PASS');

@@ -31,7 +31,7 @@ function fixture() {
     dependsOn: [], interfaceIds: ['iface'], input: { interfaceIds: ['iface'], milestoneId: 'A' }, history: [], ...extra,
   });
   const roles = new RoleRegistry();
-  for (const role of ['developer', 'test_engineer', 'tester', 'reviewer']) roles.register(role, {
+  for (const role of ['developer', 'reviewer', 'tester', 'reviewer']) roles.register(role, {
     prepare: () => ({ provider: 'fake', resources: ['local-llm'] }),
     transition: () => { throw new Error('legacy role transition invoked'); },
   });
@@ -59,9 +59,7 @@ async function runStage(fx, id, role) {
   assert.equal(task.stage, role);
   fx.statuses.set(task.execution.externalId, {
     state: 'COMPLETED', outcome: 'PASS',
-    result: role === 'test_engineer'
-      ? { testPlan: { testCases: [{ entry: 'src/index.js', command: 'node --check src/index.js', covers: [], executionScope: ['src/index.js'] }] } }
-      : {},
+    result: {},
   });
   await fx.supervisor.audit('p');
   assert.equal(fx.store.getTask(id).state, 'RESULT_READY');
@@ -94,7 +92,7 @@ test('local-llm holds admit two pipelines at once; a third waits for a free slot
     assert.ok(!second.started.includes('c'));
     assert.equal(fx.store.getTask('c').state, 'READY');
 
-    for (const role of ['test_engineer', 'tester', 'reviewer']) {
+    for (const role of ['reviewer']) {
       await runStage(fx, 'a', role);
       assert.equal(fx.store.getTask('c').state, 'READY', `c must wait during a ${role}`);
     }

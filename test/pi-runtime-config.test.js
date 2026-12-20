@@ -78,10 +78,8 @@ test('Ariad Pi model refs preserve production policy without fallback', () => {
 
 test('delivery roles share one tool declaration set while reviewer mutations are runtime-blocked', () => {
   const developer = piToolsForTask({ role: 'developer', taskKind: 'MILESTONE_TASK' });
-  const tester = piToolsForTask({ role: 'tester', taskKind: 'MILESTONE_TASK' });
   const reviewer = piToolsForTask({ role: 'reviewer', taskKind: 'MILESTONE_TASK' });
   assert.deepEqual(developer, [...ARIAD_PI_DELIVERY_TOOLS]);
-  assert.deepEqual(tester, developer);
   assert.deepEqual(reviewer, developer);
   const ws = { workspace: '/tmp/ariad-proj' };
   assert.equal(deliveryToolPolicy('reviewer', 'bash', { ...ws, input: { command: 'git status --short' } }), null, 'reviewer bash is available for git finalization');
@@ -91,7 +89,6 @@ test('delivery roles share one tool declaration set while reviewer mutations are
   for (const forbidden of ['edit', 'write', 'ariad_memory_write']) {
     assert.equal(deliveryToolPolicy('reviewer', forbidden)?.block, true, forbidden);
     assert.equal(deliveryToolPolicy('developer', forbidden), null);
-    assert.equal(deliveryToolPolicy('tester', forbidden), null);
   }
   const adhoc = piToolsForTask({ role: 'tech_lead', taskKind: 'ADHOC_ANALYSIS' });
   assert.deepEqual(adhoc, [...ARIAD_PI_REVIEW_TOOLS]);
@@ -363,35 +360,23 @@ test('Pi role result tool preserves Ariad strict role outcomes and structured de
   );
   assert.equal(developer.properties.result.type, 'object');
   assert.equal(
-    developer.properties.result.properties.interfaceRealizations.type,
-    'array',
+    developer.properties.result.properties.unitTests.type,
+    'object',
   );
-
-  const tester = piRoleResultToolSchema('tester');
-  assert.deepEqual(
-    tester.properties.outcome.anyOf.map(item => item.const),
-    ['PASS', 'NOT_PASS'],
-  );
-  assert.equal(tester.properties.result.type, 'object');
-  assert.equal(tester.properties.result.properties.criteria.type, 'array');
-  assert.equal(tester.properties.result.properties.interfaceVerifications.type, 'array');
 
   const reviewer = piRoleResultToolSchema('reviewer');
   assert.equal(reviewer.properties.result.type, 'object');
-  assert.equal(reviewer.properties.result.properties.interfaceReviews.type, 'array');
+  assert.equal(reviewer.properties.result.properties.checkUpdates.type, 'array');
 
   // The schema shown to the model is the schema that validates it:
   // declared === strict for every role. (Regression: a divergent declared
   // schema once marked tester criteria Optional while validation required
   // it, looping a live session on ~1000 rejected submissions.)
-  for (const role of ['developer', 'tester', 'reviewer', 'test_engineer', 'artist', 'pm']) {
+  for (const role of ['developer', 'reviewer', 'artist', 'pm']) {
     assert.deepEqual(piDeclaredRoleResultToolSchema(role), piRoleResultToolSchema(role));
   }
-  const declared = piDeclaredRoleResultToolSchema('tester');
-  assert.equal(declared.properties.result.properties.criteria.type, 'array');
-  assert.ok(declared.properties.result.properties.criteria.items.properties.evidenceType);
-  assert.equal(declared.properties.result.properties.interfaceVerifications.type, 'array');
-  assert.ok(declared.properties.result.required.includes('criteria'));
+  const declared = piDeclaredRoleResultToolSchema('reviewer');
+  assert.equal(declared.properties.result.properties.checkUpdates.type, 'array');
 });
 
 

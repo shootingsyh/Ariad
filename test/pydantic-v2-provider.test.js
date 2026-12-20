@@ -82,7 +82,7 @@ test('V2 scheduler and supervisor can use pydantic-v2 with provider-terminal com
     store.createTask({ taskKind: 'MILESTONE_TASK', id: 'T2', projectId: 'P2', stage: 'developer' });
 
     const roles = new RoleRegistry();
-    for (const stage of ['developer', 'test_engineer', 'tester', 'reviewer']) {
+    for (const stage of ['developer', 'reviewer']) {
       roles.register(stage, {
         prepare: () => ({
           provider: 'pydantic-v2',
@@ -116,7 +116,7 @@ test('V2 scheduler and supervisor can use pydantic-v2 with provider-terminal com
     }
     assert.equal(task.state, 'RESULT_READY');
 
-    const stages = ['test_engineer', 'tester', 'reviewer'];
+    const stages = ['reviewer'];
     for (const stage of stages) {
       await scheduler.tick('P2');
       task = store.getTask('T2');
@@ -133,7 +133,7 @@ test('V2 scheduler and supervisor can use pydantic-v2 with provider-terminal com
     task = store.getTask('T2');
     assert.equal(task.state, 'DONE');
     assert.deepEqual(task.history.filter(entry => entry.type === 'ROLE_RESULT').map(entry => entry.role),
-      ['developer', 'test_engineer', 'tester', 'reviewer']);
+      ['developer', 'reviewer']);
     const result = task.history.find(entry => entry.type === 'ROLE_RESULT');
     assert.equal(result?.outcome, 'PASS');
     assert.equal(result?.source, undefined);
@@ -320,7 +320,7 @@ test('standalone project runtime drives default developer tester reviewer roles 
 
     assert.equal(task.state, 'DONE');
     const results = task.history.filter(entry => entry.type === 'ROLE_RESULT');
-    assert.deepEqual(results.map(entry => entry.role), ['developer', 'test_engineer', 'tester', 'reviewer']);
+    assert.deepEqual(results.map(entry => entry.role), ['developer', 'reviewer']);
     assert.ok(results.every(entry => entry.outcome === 'PASS'));
     assert.ok(results.every(entry => entry.source === undefined));
   } finally {

@@ -105,7 +105,7 @@ test('AriadService owns reconcile and pause/resume without OpenClaw', async () =
     assert.equal(task.state, 'DONE');
     assert.deepEqual(
       task.history.filter(entry => entry.type === 'ROLE_RESULT').map(entry => entry.role),
-      ['developer', 'test_engineer', 'tester', 'reviewer'],
+      ['developer', 'reviewer'],
     );
   } finally {
     await service.stop();

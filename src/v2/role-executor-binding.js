@@ -5,8 +5,7 @@ import { milestoneMachine, artMachine, subPlanMachine, adhocMachine, planMachine
 // Do not infer success from a role name: the role result is evaluated by the
 // owning executor, and only then produces a transition signal.
 const MILESTONE_STAGES = Object.freeze({
-  developer: 'DEVELOP', test_engineer: 'TEST_ENGINEER',
-  tester: 'TEST', reviewer: 'REVIEW', ux_reviewer: 'UX_REVIEW', artist: 'ARTIST', pm: 'PM', project_debugger: 'DEBUG',
+  developer: 'DEVELOP', reviewer: 'REVIEW', ux_reviewer: 'UX_REVIEW', artist: 'ARTIST', pm: 'PM', project_debugger: 'DEBUG',
 });
 const SUB_PLAN_STAGES = Object.freeze({
   tech_lead: 'PLAN', plan_validator: 'VALIDATE',

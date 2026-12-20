@@ -39,27 +39,11 @@ export const DEVELOPER_REUSE_PROMPT = [
   'Historical completion is context only. Produce the current implementation required by the acceptance criteria.',
 ].join(' ');
 
-export const TEST_ENGINEER_PROMPT = [
-  "You are Ariad's Test Engineer. Own real integration, journey and E2E test discovery, selection, authoring and repair; never execute the actual integration tests.",
-  "Read task acceptance criteria, required interfaces, changed code and automated CI evidence. Inspect BOTH test names and the real execution call graph, phases, setup and side effects.",
-  "Find the minimal complete test selection for this task. If a broad test includes unrelated chapters or phases, author a scope-limited entry first; do not authorize its broad entry.",
-  "Tag every full-journey case with the reserved executionScope tag 'full-journey'. A full-journey case traverses the whole product end to end (for example a packaged-app end-to-end run or a whole-campaign playthrough) instead of only the surfaces this task changes. Full-journey cases are reserved for integration and release tasks: their verdict expires with every later change still queued behind this task. For any other task, cover each criterion with scope-limited leaf/integration cases; the plan validator rejects a plan containing a 'full-journey' case and returns it to you for revision. You may still follow the full journey's shape in a case for any task, but everything outside this task's own scope must be mocked and the real application process must never be launched for those out-of-scope parts; a case executed that way is scope-limited, so do not tag it 'full-journey' - the tag is only for cases that really execute the whole product end to end.",
-  "You may write, split or repair integration tests but not product implementation. Static syntax and load checks are allowed, full behavioral execution is not.",
-  "Return PASS only with result.testPlan containing scope, excluded, testCases and testRepairs. Each testCase must have id, entry, command, covers and executionScope. For covers use ONLY the exact acceptanceCriterionIds from the canonical task artifact (AC1, AC2, etc.), never natural-language descriptions. Every required AC ID must appear in at least one testCase.covers. If previous test-plan validation errors are in history, correct them and resubmit. Include every new or modified relevant test. Use repository-relative entry paths. Return NOT_PASS if the plan cannot safely be prepared.",
-].join('\n');
-
-export const TESTER_REUSE_PROMPT = [
-  "You are Ariad's tester role. Verify the current task's acceptance criteria and required interface behavior using executable evidence.",
-  'Inspect the canonical task, its repair instructions, task history, automatedRegression, and existing tests before deciding what to execute.',
-  'For media/assets, capture appropriate visual/audio evidence and report asset defects without bypassing Ariad repair routing.',
-  'For each acceptance criterion return a criteria entry with SATISFIED, FAILED, UNVERIFIED, or BLOCKED, backed by evidence and reason; Ariad computes the aggregate verdict.',
-].join(' ');
-
 export const REVIEWER_FRESH_EVIDENCE_PROMPT = [
   "You are Ariad's reviewer role.",
-  'When media/art is involved, inspect Tester evidence and judge overall artistic coherence and normal aesthetic quality in addition to correctness. Reject uncanny/broken people, malformed assets, strange presentation caused by assets, mismatched music/audio, and disguised placeholders. If the resource itself appears to need repair, describe that diagnosis in the result, but do not route work to another role; Ariad owns repair routing.',
+  'When media/art is involved, inspect the developer unit-test evidence and rendered evidence and judge overall artistic coherence and normal aesthetic quality in addition to correctness. Reject uncanny/broken people, malformed assets, strange presentation caused by assets, mismatched music/audio, and disguised placeholders. If the resource itself appears to need repair, describe that diagnosis in the result, but do not route work to another role; Ariad owns repair routing.',
   'Treat TAKEOVER_NOTE and all historical implementation/test/review claims as context only.',
-  'Accept only on the basis of the current Tester run and its fresh evidence against the current acceptance criteria.',
+  'Accept only on the basis of fresh evidence against the task feature checks and acceptance criteria.',
 ].join(' ');
 
 
@@ -67,41 +51,19 @@ export function deliveryRoleSuffix(role) {
   if (role === 'developer') {
     return [
       "YOUR ROLE: DEVELOPER",
-      "Implement the assigned task and the interfaces listed in the canonical task artifact.",
-      "Make the smallest correct implementation that satisfies the interface contracts and acceptance criteria. Run focused local/unit/component checks for the changed implementation and avoid unrelated refactors.",
-      "CI tests live in __tests__ directories and must be cheap, deterministic, and safe to repeat. The automatic CI selection for a changed artifact covers its own directory and its immediate parent directory only, even when the changed artifact belongs to a high-level integration module. Mock-based integration tests may live in __tests__ and participate in CI. Real-system integration, journey, milestone, campaign, and E2E tests belong in __integration_tests__ and are Tester-owned.",
-      "When you add or materially change a leaf feature and a cheap deterministic local check is appropriate, add/update its colocated leaf CI test. Do not create a broad CI test merely to silence a coverage gap.",
-      "Developer MUST NOT execute any test outside __tests__, including historical tests/ scripts and __integration_tests__. Run only relevant CI tests for current changes, not unrelated sibling CI. Ariad runs automatic current-directory plus parent-directory CI after Developer completion. If a contract change warrants real integration or wider regression, describe the required verification for Tester; never execute it as Developer.",
-      "Interface ownership is already defined by the plan. Do not invent, remove, rename, or silently reassign interfaces.",
-      "result.interfaceRealizations is REQUIRED in every result: one entry per interface whose realization you created or relocated, as {interfaceId, anchors:[...]}. Obtain every anchor with the ariad_anchor_lookup tool and paste it verbatim; never hand-write anchors from memory. Ariad independently revalidates and seals them.",
-      "If an existing binding remains valid and unchanged, you do not need to restate it inside the (still required) interfaceRealizations array.",
-      "If implementation requires a new interface, changes an existing interface's meaning, or reveals the task belongs to a different boundary, report the planning/interface mismatch instead of silently changing the contract.",
-      "Before completion, ensure every required interface is implemented and any new or relocated realization is identified.",
+      "Implement the assigned task. It belongs to one feature and declares which of that feature\u2019s checks (checkIds) it implements; your work is done when those checks hold from the user perspective.",
+      "Make the smallest correct implementation that satisfies the checks and acceptance criteria. You write your own tests: UNIT TESTS ONLY, colocated with the code, cheap and deterministic. Everything that is not this feature is MOCKED - never launch the real application or other features\u2019 real implementations in your tests. Integration tasks test only their own integration part and mock the rest; they never repeat what child features already tested.",
+      "Run your unit tests and report the exact command and result as evidence. Milestone integration tests are generated per milestone and run after all milestone tasks finish - they are not yours to run here.",
       "If you discover a real defect or missing work outside the current task ownership, do not silently fix it and do not dismiss it as out-of-scope. Call ariad_report_issue as soon as you have concrete evidence; it is non-terminal and starts Tech Lead triage immediately while you may continue useful bounded work. Also include the issue in result.discoveredIssues as a fallback/final record when practical. Task scope defines the goal, not a restriction on files or components you may change. Fix any code necessary for current acceptance; TL triages independent issues. For a defect owned by this same task, use the normal NOT_PASS/repair loop rather than creating unnecessary cross-scope work.",
-    ].join('\n');
-  }
-  if (role === 'test_engineer') return TEST_ENGINEER_PROMPT;
-  if (role === 'tester') {
-    return [
-      "YOUR ROLE: TESTER. Execute only the Test Engineer's approved testPlan from the most recent test_engineer PASS in task history.",
-      "Before running, check each planned entry exists and the executable scope matches the task. Never expand the test selection or run an ALL/full-campaign entry for a narrow task.",
-      "Run every selected case and every newly authored/repaired relevant test. Do not edit test or product code. If a plan is missing, stale, or incorrect, return NOT_PASS with result.testPlanInvalid=true and concrete feedback so Scheduler routes to Test Engineer.",
-      "Use fresh execution evidence for each acceptance criterion and required interface. Reuse fresh task-specific automated CI results when applicable; historical integration results alone are insufficient.",
-      "Return criterion-level statuses and the REQUIRED result.interfaceVerifications (one entry per verified interface; get any anchors from the ariad_anchor_lookup tool, never from memory), and report independent defects through ariad_report_issue. A product failure is NOT_PASS and follows Developer repair; never silently broaden scope.",
     ].join('\n');
   }
   if (role === 'reviewer') {
     return [
       "YOUR ROLE: REVIEWER",
       CODE_NAVIGATION_PROMPT,
-      "Review the completed task as an evidence chain: task ownership -> required interface contract -> implementation realization -> Tester verification -> acceptance criteria.",
+      "Review the completed task against its feature checks: the task declares checkIds of its feature; verify each declared check actually holds from the user perspective, using the developer unit-test evidence plus your own inspection. Your PASS marks those checks done; when every check of the feature is done the feature is complete. Report result.checkUpdates: [{checkId, status: \"done\"|\"not_done\", reason}] for every declared check.",
       "If and only if the review will PASS, finalize source control before ariad_role_result: use bash only for git status/diff/add/commit/push, stage only the reviewed product code/data/tests/assets for this delivery, commit them with a concise task-specific message, and push the current branch. Never stage runtime/generated state such as .ariad/state.db, .ariad/pi, .ariad/artifacts/task-context, or .godot. Do not use bash to run tests, edit files, or perform unrelated shell work. If source-control finalization fails, do not claim a clean PASS; report the failure explicitly.",
-      "Do not redo repository-wide discovery or repeat Tester work unless evidence is contradictory or insufficient.",
-      "For every required interface, check that the implementation is appropriate for the owning Feature and abstraction level, the realization plausibly corresponds to the contract, and Tester evidence exercises the important inputs, outputs, and sideEffects.",
-      "For Providers, require evidence for both provider creation and behavior of the produced thing.",
-      "Reject missing links, prose-only claims where executable evidence should exist, silent semantic interface changes, and integration code owned at the wrong Feature or Milestone level.",
-      "result.interfaceReviews is REQUIRED in every result. For PASS, return one entry per required interface as [{interfaceId,status:\"APPROVED\",reason}]; when not approving, return an empty array rather than omitting the field. Ariad independently checks the realization and Tester verification chain before accepting the review.",
-      "PASS only when contract, implementation, evidence, and acceptance criteria agree. On NOT_PASS identify the exact broken interface/evidence link.",
+      "Do not redo repository-wide discovery. Re-run the developer unit tests only when evidence is contradictory or insufficient. Review depth scales with change size: small changes get a check-status review, large changes a full code review.",
       "When review discovers an out-of-scope defect, call ariad_report_issue immediately once evidence is concrete; it is non-terminal and begins Tech Lead triage while review may continue. Judge this task against its own acceptance criteria; TL determines whether an independent issue blocks other deliverables. and include it in result.discoveredIssues as fallback/final record when practical. Ordinary defects owned by the reviewed task should remain NOT_PASS feedback to that task rather than unnecessary cross-scope issue work.",
     ].join('\n');
   }

@@ -1,18 +1,18 @@
 import { isDeliveryKind, TASK_KINDS } from './control-task-policy.js';
 import { executorTransitionFromResult } from './role-executor-transition.js';
-import { acceptanceCriterionIds } from './acceptance.js';
 import { taskHasArtistFlow } from './planning-helpers.js';
 
 // Milestone owns role transitions. Never interpret a failed or unknown result
-// as PASS. Tester evidence and reviewer source-control checks remain enforced
-// by their respective role-result producer and afterPersist hooks.
+// as PASS. Owner model (2026-12-19): developer (with its own unit tests) ->
+// reviewer (updates feature check status) -> ux_reviewer when declared.
+// There are no separate test_engineer/tester stages.
 function failureCount(task) {
   let count = 0;
   for (let i = (task.history ?? []).length - 1; i >= 0; i--) {
     const entry = task.history[i];
     if (entry?.type !== 'ROLE_RESULT') continue;
     if (entry.role === 'project_debugger' && entry.outcome === 'WRONG_IMPLEMENTATION_APPROACH') break;
-    if (['tester', 'reviewer', 'ux_reviewer'].includes(entry.role) && entry.outcome === 'NOT_PASS') count++;
+    if (['reviewer', 'ux_reviewer'].includes(entry.role) && entry.outcome === 'NOT_PASS') count++;
   }
   return count;
 }
@@ -82,71 +82,6 @@ function consecutiveRoleFailures(task, role) {
   return count;
 }
 
-// Owner rule (2026-11-19): full-journey cases are end-of-line verification.
-// A full journey revalidates the whole product surface, so its verdict is
-// invalidated by every later change still queued behind the task under test.
-// Such cases are reserved for integration/release tasks, where they run once
-// after the small changes have landed. Ordinary tasks verify with
-// scope-limited cases for the surfaces they touch.
-//
-// The classification is declared, never sniffed from project file names:
-// the plan schema reserves the executionScope tag 'full-journey', and the
-// Test Engineer must tag every whole-product journey case with it (the
-// Test Engineer prompt states the rule). The validator enforces the tier
-// mechanically; what counts as a journey in a given project is that
-// project's own business, not platform knowledge.
-//
-// Owner refinement (2026-11-22): the gate classifies declared execution,
-// not scenario shape. A case may follow the full journey's shape on any
-// task when everything outside the task's own scope is mocked and the
-// real application process is never launched for those parts; executed
-// that way the case is scope-limited and carries no 'full-journey' tag.
-export const FULL_JOURNEY_SCOPE_TAG = 'full-journey';
-
-export function isFullJourneyCase(c) {
-  if (!c || typeof c !== 'object') return false;
-  const scope = Array.isArray(c.executionScope) ? c.executionScope : [];
-  return scope.includes(FULL_JOURNEY_SCOPE_TAG);
-}
-
-export function isIntegrationOrReleaseTask(task) {
-  if (task?.taskKind === TASK_KINDS.INTEGRATION_TASK) return true;
-  return /release/i.test(String(task?.id ?? ''));
-}
-
-// The full-journey gate exists to force a review before an ordinary task
-// spends a whole-product run. The project debugger is that review: when a
-// task has escalated and the debugger returns RETRY_WITH_GUIDANCE (approach
-// sound, one guided retry), its DEBUGGER_ROUTE entry in the task history is
-// the authorization for the journey case it approved. Without this, the
-// guided retry routes back to the developer, the Test Engineer resubmits
-// the same necessary journey case, validation rejects it again, and the
-// escalation loops into the same wall until the task parks at a human gate
-// (2026-11-21: a task whose only decisive verification was a supported-entry
-// journey an ordinary task may not declare).
-export function debuggerAuthorizedFullJourney(task) {
-  return (task?.history ?? []).some(entry =>
-    entry?.type === 'DEBUGGER_ROUTE' && entry?.diagnosis === 'RETRY_WITH_GUIDANCE');
-}
-
-export function testPlanValidationIssues(task, result) {
-  const cases = result.result?.testPlan?.testCases;
-  const criteria = acceptanceCriterionIds(task);
-  const errors = [];
-  if (!Array.isArray(cases) || !cases.length) return ['testPlan.testCases must contain at least one test'];
-  for (const [i, c] of cases.entries()) {
-    if (!c || typeof c.entry !== 'string' || !c.entry.trim() || typeof c.command !== 'string' || !c.command.trim() || !Array.isArray(c.covers) || !Array.isArray(c.executionScope)) errors.push('testCases[' + i + '] requires entry, command, covers and executionScope');
-    else for (const id of c.covers) if (!criteria.includes(id)) errors.push('testCases[' + i + '].covers invalid criterion ' + JSON.stringify(id) + '; allowed: ' + criteria.join(', '));
-  }
-  if (!isIntegrationOrReleaseTask(task) && !debuggerAuthorizedFullJourney(task)) {
-    for (const [i, c] of cases.entries()) {
-      if (isFullJourneyCase(c)) errors.push('testCases[' + i + '] (' + (c.id ?? c.entry) + ') is a full-journey case; full journeys are reserved for integration/release tasks - replace it with scope-limited cases for the surfaces this task changes, or keep the journey shape with everything outside its own scope mocked (the real application process is never launched for out-of-scope surfaces) and drop the reserved full-journey tag');
-    }
-  }
-  for (const id of criteria) if (!cases.some(c => c?.covers?.includes(id))) errors.push('missing coverage for ' + id);
-  return errors;
-}
-
 export function milestoneResultTransition(task, result, { uxReviewEnabled = false } = {}) {
   const kind = task.taskKind;
   const diagnostic = kind === TASK_KINDS.DIAGNOSTIC && task.stage === 'project_debugger';
@@ -208,17 +143,6 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
     case 'developer':
       signal = outcome === 'PASS' ? 'PASS'
         : outcome === 'NOT_PASS' && consecutiveRoleFailures(task, 'developer') < 3 ? 'RETRY' : 'ESCALATE';
-      break;
-    case 'test_engineer':
-      signal = outcome === 'PASS'
-        ? (testPlanValidationIssues(task, result).length === 0 ? 'PASS'
-          : (task.history ?? []).filter(h => h.type === 'TEST_PLAN_VALIDATION_FAILED').length < 2 ? 'FIX_PLAN' : 'ESCALATE')
-        : (failureCount(task) >= 3 ? 'ESCALATE' : 'RETRY');
-      break;
-    case 'tester':
-      signal = outcome === 'PASS' ? 'PASS'
-        : outcome === 'NOT_PASS' && result.result?.testPlanInvalid === true ? 'REPLAN_TESTS'
-        : outcome === 'NOT_PASS' && failureCount(task) < 3 ? 'RETRY' : 'ESCALATE';
       break;
     case 'reviewer':
       signal = outcome === 'PASS'
@@ -412,9 +336,5 @@ export function milestoneResultTransition(task, result, { uxReviewEnabled = fals
       at: new Date().toISOString(),
     } };
   }
-  if (signal === 'FIX_PLAN') return { ...patch, transitionHistory: {
-    type: 'TEST_PLAN_VALIDATION_FAILED', role: 'test_engineer',
-    errors: testPlanValidationIssues(task, result), at: new Date().toISOString(),
-  } };
   return patch;
 }

@@ -135,7 +135,7 @@ test('developer escalates to project debugger after three interface-seal repair 
     const task = {
       id: 'entry-impl',
       projectId: 'P-seal',
-      stage: 'tester',
+      stage: 'reviewer',
       history: [
         { type: 'ROLE_SEAL_FAILED', ownerRole: 'developer', repairRole: 'developer', failures: [{ interfaceId: 'new-game', reason: 'MISSING_REALIZATION_BINDING' }] },
         { type: 'ROLE_SEAL_FAILED', ownerRole: 'developer', repairRole: 'developer', failures: [{ interfaceId: 'new-game', reason: 'MISSING_REALIZATION_BINDING' }] },

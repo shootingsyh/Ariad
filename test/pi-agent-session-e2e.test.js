@@ -78,30 +78,8 @@ function makeRoles(store) {
       context: { roleModelRef: 'fake/runtime' },
     }),
     transition: ({ result }) => result.outcome === 'PASS'
-      ? { stage: 'test_engineer', state: 'READY' }
-      : { stage: 'developer', state: 'READY' },
-  });
-
-  roles.register('test_engineer', {
-    prepare: ({ task }) => ({
-      provider: 'pi-agent-session',
-      workspace: task.input.workspace,
-      prompt: `Verify ${task.id} using fresh evidence.`,
-      context: { roleModelRef: 'fake/runtime' },
-    }),
-    transition: ({ result }) => result.outcome === 'PASS'
       ? { stage: 'reviewer', state: 'READY' }
       : { stage: 'developer', state: 'READY' },
-  });
-
-  roles.register('tester', {
-    prepare: ({ task }) => ({
-      provider: 'pi-agent-session',
-      workspace: task.input.workspace,
-      prompt: `Execute the test plan for ${task.id}.`,
-      context: { roleModelRef: 'fake/runtime' },
-    }),
-    transition: () => { throw new Error('legacy tester transition must not run'); },
   });
 
   roles.register('reviewer', {
@@ -148,7 +126,7 @@ function scriptedPiSessionFactory(workspace) {
               path: spec.taskId === 'T2' ? 'feature-2.txt' : 'feature-1.txt',
             });
 
-    const testerShouldFail = spec.role === 'test_engineer' && spec.taskId === 'T1' && runNo === 1;
+    const testerShouldFail = spec.role === 'reviewer' && spec.taskId === 'T1' && runNo === 1;
     const outcome = testerShouldFail ? 'NOT_PASS' : 'PASS';
 
     faux.setResponses([
@@ -159,11 +137,7 @@ function scriptedPiSessionFactory(workspace) {
           summary: `${spec.role} run ${runNo} ${outcome}`,
           keyPoints: [`role:${spec.role}`, `run:${runNo}`],
           artifacts: [],
-          result: spec.role === 'test_engineer' && outcome === 'PASS'
-            ? { role: spec.role, runNo, testPlan: { testCases: [{
-                entry: 'feature-1.txt', command: 'cat feature-1.txt',
-                covers: [], executionScope: ['feature-1.txt'],
-              }] } } : { role: spec.role, runNo },
+          result: { role: spec.role, runNo },
         }),
       ], { stopReason: 'toolUse' }),
     ]);
@@ -252,7 +226,7 @@ async function drive({ scheduler, supervisor, store, projectId, done }, limit = 
   throw new Error('Pi E2E did not settle');
 }
 
-test('Pi host preserves Ariad PM/TL/Dev/Test/Review scheduling and replan lifecycle', async () => {
+test('Pi host preserves Ariad PM/TL/Dev/Review scheduling and replan lifecycle', async () => {
   const { root, workspace, db } = tempProject();
   try {
     const store = new SQLiteV2Store(db);
@@ -323,10 +297,8 @@ test('Pi host preserves Ariad PM/TL/Dev/Test/Review scheduling and replan lifecy
         .map(entry => [entry.role, entry.outcome]),
       [
         ['developer', 'PASS'],
-        ['test_engineer', 'NOT_PASS'],
+        ['reviewer', 'NOT_PASS'],
         ['developer', 'PASS'],
-        ['test_engineer', 'PASS'],
-        ['tester', 'PASS'],
         ['reviewer', 'PASS'],
       ],
     );
@@ -384,8 +356,6 @@ test('Pi host preserves Ariad PM/TL/Dev/Test/Review scheduling and replan lifecy
         .map(entry => [entry.role, entry.outcome]),
       [
         ['developer', 'PASS'],
-        ['test_engineer', 'PASS'],
-        ['tester', 'PASS'],
         ['reviewer', 'PASS'],
       ],
     );
@@ -393,9 +363,7 @@ test('Pi host preserves Ariad PM/TL/Dev/Test/Review scheduling and replan lifecy
     assert.equal(scripted.roleRuns.get('pm'), 2);
     assert.equal(scripted.roleRuns.get('tech_lead'), 2);
     assert.equal(scripted.roleRuns.get('developer'), 3);
-    assert.equal(scripted.roleRuns.get('test_engineer'), 3);
-    assert.equal(scripted.roleRuns.get('tester'), 2);
-    assert.equal(scripted.roleRuns.get('reviewer'), 2);
+    assert.equal(scripted.roleRuns.get('reviewer'), 3);
 
     const tools = scripted.toolCalls.map(entry => entry.tool);
     assert.ok(tools.includes('read'));

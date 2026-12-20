@@ -100,29 +100,13 @@ test('ariad_anchor_lookup tool issues anchors by symbol search, file+symbol, and
   assert.ok(unknown.unresolved.length >= 1);
 });
 
-test('delivery result schemas require the seal fields the role itself owns', () => {
-  const anchor = { kind: 'symbol', file: 'src/store.js', symbol: 'createTaskStore', startLine: 2, endLine: 5, fileHash: 'abc123', status: 'VALID' };
-  const full = {
-    outcome: 'PASS',
-    summary: 'done',
-    result: {
-      interfaceRealizations: [{ interfaceId: 'store', anchors: [anchor] }],
-      interfaceVerifications: [],
-      interfaceReviews: [],
-    },
-  };
-  const declared = piDeclaredRoleResultToolSchema('developer');
-  assert.equal(Check(declared, full), true, 'complete delivery result validates (incl. hash-pinned anchor)');
-  const missingOwn = structuredClone(full);
-  delete missingOwn.result.interfaceRealizations;
-  assert.equal(Check(declared, missingOwn), false, 'missing interfaceRealizations must not validate for developer');
-  const noForeignSlots = structuredClone(full);
-  delete noForeignSlots.result.interfaceVerifications;
-  delete noForeignSlots.result.interfaceReviews;
-  assert.equal(Check(declared, noForeignSlots), true, 'slots owned by other roles are not required for developer');
-  const perRole = piRoleResultToolSchema('developer');
-  assert.equal(Check(perRole, full), true);
-  const perRoleMissing = structuredClone(full);
-  delete perRoleMissing.result.interfaceRealizations;
-  assert.equal(Check(perRole, perRoleMissing), false, 'per-role developer schema also requires interfaceRealizations');
+test('delivery result schemas carry no interface seal fields (owner model 2026-12-19)', () => {
+  const dev = { outcome: 'PASS', summary: 'done', result: { unitTests: { command: 'node --test', result: 'all pass' } } };
+  assert.equal(Check(piDeclaredRoleResultToolSchema('developer'), dev), true);
+  assert.equal(Check(piRoleResultToolSchema('developer'), { outcome: 'PASS', summary: 'done', result: {} }), true,
+    'developer result requires no interfaceRealizations');
+  const rev = { outcome: 'PASS', summary: 'ok', result: { checkUpdates: [{ checkId: 'c1', status: 'done' }] } };
+  assert.equal(Check(piRoleResultToolSchema('reviewer'), rev), true);
+  const badRev = { outcome: 'PASS', summary: 'ok', result: { checkUpdates: [{ checkId: 'c1', status: 'maybe' }] } };
+  assert.equal(Check(piRoleResultToolSchema('reviewer'), badRev), false, 'check status is done|not_done only');
 });

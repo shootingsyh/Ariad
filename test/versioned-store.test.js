@@ -79,8 +79,8 @@ test('artist entry stage fills only a stage execution has not established', (t) 
   store.upsertExecTask({ id: 'art-task', projectId: 'proj', state: 'READY', history: [] });
   assert.equal(store.getEffectiveTask('art-task').stage, 'artist');
   // Once execution has established a stage, it is preserved as-is.
-  store.upsertExecTask({ id: 'art-task', projectId: 'proj', state: 'WORKING', stage: 'tester', history: [] });
-  assert.equal(store.getEffectiveTask('art-task').stage, 'tester');
+  store.upsertExecTask({ id: 'art-task', projectId: 'proj', state: 'WORKING', stage: 'reviewer', history: [] });
+  assert.equal(store.getEffectiveTask('art-task').stage, 'reviewer');
 });
 
 test('draft edits are isolated until promotion; diff reports the change', (t) => {

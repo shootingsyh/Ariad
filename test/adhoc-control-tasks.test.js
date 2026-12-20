@@ -283,7 +283,7 @@ test('STOPPED scheduler cannot advance unrelated results or dispatch developer e
     store.createTask({ taskKind: 'MILESTONE_TASK', id: 'developer-ready', projectId: 'NEG', scope: 'delivery',
       stage: 'developer', milestoneId: 'M1' });
     store.createTask({ taskKind: 'MILESTONE_TASK', id: 'delivery-result', projectId: 'NEG', scope: 'delivery',
-      stage: 'tester', milestoneId: 'M1', state: 'RESULT_READY',
+      stage: 'reviewer', milestoneId: 'M1', state: 'RESULT_READY',
       history: [{ type: 'ROLE_RESULT', role: 'tester', outcome: 'PASS' }] });
     const roles = new RoleRegistry();
     roles.register('developer', {

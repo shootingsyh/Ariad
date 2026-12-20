@@ -5,7 +5,7 @@ import { roleExecutorBinding } from './role-executor-binding.js';
 // outcomes against the machine rather than allowing arbitrary stage jumps.
 // Unsupported control roles remain explicitly outside these three machines.
 const STATE_TO_STAGE = Object.freeze({
-  DEVELOP: 'developer', TEST_ENGINEER: 'test_engineer', TEST: 'tester',
+  DEVELOP: 'developer',
   REVIEW: 'reviewer', UX_REVIEW: 'ux_reviewer', DEBUG: 'project_debugger',
   ARTIST: 'artist', ART_REVIEW: 'art_reviewer', PM: 'pm',
   PLAN: 'tech_lead', VALIDATE: 'plan_validator',

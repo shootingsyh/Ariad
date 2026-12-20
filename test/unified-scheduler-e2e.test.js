@@ -20,7 +20,7 @@ test('unified scheduler gates aggregate children and completes dev-test-review w
   store.createTask(mk('A','aggregate',['leaf']));
   store.createTask(mk('leaf','implementation',[],'A'));
   const roles=new RoleRegistry();
-  for(const role of ['developer','test_engineer','tester','reviewer'])roles.register(role,{
+  for(const role of ['developer','reviewer'])roles.register(role,{
    prepare:()=>({provider:'fake',resources:['gpu']}),
    transition:()=>{throw new Error('legacy role transition invoked');},
   });
@@ -33,7 +33,7 @@ test('unified scheduler gates aggregate children and completes dev-test-review w
   const supervisor=new V2Supervisor({store,providers,resources});
   assert.equal(typeof store.applyDeliveryPlan,'undefined');
   for(const id of ['leaf','A']) {
-   for(const role of ['developer','test_engineer','tester','reviewer']) {
+   for(const role of ['developer','reviewer']) {
     if(store.getTask(id).state!=='WORKING') await scheduler.tick('p');
     const task=store.getTask(id);
     assert.equal(task.stage,role);
@@ -46,8 +46,8 @@ test('unified scheduler gates aggregate children and completes dev-test-review w
    await scheduler.tick('p');
    assert.equal(store.getTask(id).state,'DONE');
   }
-  assert.deepEqual(starts.map(x=>`${x.id}:${x.role}`),['leaf:developer','leaf:test_engineer','leaf:tester','leaf:reviewer','A:developer','A:test_engineer','A:tester','A:reviewer']);
-  assert.equal(store.getTask('A').history.filter(h=>h.type==='ROLE_RESULT').length,4);
+  assert.deepEqual(starts.map(x=>`${x.id}:${x.role}`),['leaf:developer','leaf:reviewer','A:developer','A:reviewer']);
+  assert.equal(store.getTask('A').history.filter(h=>h.type==='ROLE_RESULT').length,2);
  }finally{store.close();rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -80,7 +80,7 @@ test('task tracker direct task tree runs dependency-first through milestone exec
   ];
   for(const t of tasks)store.createTask({...t,projectId:'tracker',scope:'delivery',stage:'developer',state:'READY',taskKind:'MILESTONE_TASK',milestoneId:'tracker-root',input:{intent:t.id,acceptanceCriteria:[]}});
   const roles=new RoleRegistry();
-  for(const role of ['developer','test_engineer','tester','reviewer'])roles.register(role,{
+  for(const role of ['developer','reviewer'])roles.register(role,{
    prepare:()=>({provider:'fake'}),transition:()=>{throw Error('legacy role transition must not run');},
   });
   const statuses=new Map(),started=[];
@@ -107,7 +107,7 @@ test('task tracker direct task tree runs dependency-first through milestone exec
   }
   assert.ok(store.listAllTasks('tracker').every(t=>t.state==='DONE'));
   for(const id of ['core','view','integration','tracker-root']){
-   assert.deepEqual(started.filter(x=>x.startsWith(id+':')).map(x=>x.split(':')[1]),['developer','test_engineer','tester','reviewer']);
+   assert.deepEqual(started.filter(x=>x.startsWith(id+':')).map(x=>x.split(':')[1]),['developer','reviewer']);
   }
   const firstIntegration=started.findIndex(x=>x.startsWith('integration:'));
   assert.ok(firstIntegration>started.findIndex(x=>x==='core:reviewer'));

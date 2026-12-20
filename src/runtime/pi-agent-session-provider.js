@@ -28,7 +28,7 @@ import {
 import { globalPiModelsPath, readPiModelsConfig } from './config-service.js';
 
 const RESULT_TOOL = 'ariad_role_result';
-const DELIVERY_ROLES = new Set(['developer', 'test_engineer', 'tester', 'artist', 'reviewer', 'ux_reviewer', 'art_reviewer']);
+const DELIVERY_ROLES = new Set(['developer', 'artist', 'reviewer', 'ux_reviewer', 'art_reviewer']);
 const REVIEWER_MUTATING_TOOLS = new Set(['edit', 'write', 'ariad_memory_write']);
 // The only sessions allowed to write the human-approved requirements
 // document: the PM, while running a requirements-authoring task.
@@ -70,8 +70,6 @@ function codexQuotaFallbackSpec(spec) {
 const ROLE_RESULT_OUTCOMES = Object.freeze({
   artist: ['PASS', 'NOT_PASS', 'NEEDS_CAPABILITY'],
   developer: ['PASS', 'NOT_PASS'],
-  test_engineer: ['PASS', 'NOT_PASS'],
-  tester: ['PASS', 'NOT_PASS'],
   reviewer: ['PASS', 'NOT_PASS'],
   ux_reviewer: ['PASS', 'NOT_PASS'],
   art_reviewer: ['PASS', 'NOT_PASS', 'CONTRACT_DEFECT'],
@@ -138,104 +136,17 @@ export function piRoleResultToolSchema(role) {
   if (role === 'developer') {
     result = Type.Optional(openResult({
       discoveredIssues: Type.Optional(Type.Array(discoveredIssueSchema)),
-      interfaceRealizations: Type.Array(Type.Object({
-        interfaceId: Type.String({ minLength: 1 }),
-        anchors: Type.Array(anchorSchema),
-      }, { additionalProperties: false })),
+      unitTests: Type.Optional(Type.Object({ command: Type.String({ minLength: 1 }), result: Type.String({ minLength: 1 }) }, { additionalProperties: true })),
     }));
-  } else if (role === 'test_engineer') {
-    result = Type.Object({
-      testPlan: Type.Object({
-        scope: Type.Array(Type.String()),
-        excluded: Type.Array(Type.String()),
-        testCases: Type.Array(Type.Object({
-          id: Type.String({ minLength: 1 }),
-          entry: Type.String({ minLength: 1 }),
-          command: Type.String({ minLength: 1 }),
-          covers: Type.Array(Type.String({ pattern: '^AC[1-9][0-9]*$' })),
-          executionScope: Type.Array(Type.String()),
-        }, { additionalProperties: true })),
-        testRepairs: Type.Array(Type.Any()),
-      }, { additionalProperties: true }),
-      discoveredIssues: Type.Optional(Type.Array(discoveredIssueSchema)),
-    }, { additionalProperties: true });
-  } else if (role === 'tester') {
-    result = Type.Object({
-      discoveredIssues: Type.Optional(Type.Array(discoveredIssueSchema)),
-      criteria: Type.Array(Type.Object({
-        criterionId: Type.String({ minLength: 1 }),
-        status: Type.Union([
-          Type.Literal('SATISFIED'),
-          Type.Literal('FAILED'),
-          Type.Literal('UNVERIFIED'),
-          Type.Literal('BLOCKED'),
-        ]),
-        evidenceType: Type.Union([
-          Type.Literal('runtime'),
-          Type.Literal('static'),
-          Type.Literal('behavioral'),
-          Type.Literal('proxy'),
-          Type.Literal('manual'),
-        ]),
-        evidence: Type.Array(Type.Any()),
-        reason: Type.String({ minLength: 1 }),
-      }, { additionalProperties: false })),
-      interfaceVerifications: Type.Array(Type.Object({
-        interfaceId: Type.String({ minLength: 1 }),
-        evidence: Type.Array(Type.Any()),
-        anchors: Type.Optional(Type.Array(anchorSchema)),
-      }, { additionalProperties: false })),
-    }, { additionalProperties: true });
   } else if (role === 'reviewer') {
     result = Type.Optional(openResult({
       discoveredIssues: Type.Optional(Type.Array(discoveredIssueSchema)),
-      interfaceReviews: Type.Array(Type.Object({
-        interfaceId: Type.String({ minLength: 1 }),
-        status: Type.Literal('APPROVED'),
-        reason: Type.String({ minLength: 1 }),
-      }, { additionalProperties: false })),
+      checkUpdates: Type.Optional(Type.Array(Type.Object({
+        checkId: Type.String({ minLength: 1 }),
+        status: Type.Union([Type.Literal('done'), Type.Literal('not_done')]),
+        reason: Type.Optional(Type.String()),
+      }, { additionalProperties: true }))),
     }));
-  } else if (role === 'tech_lead') {
-    const stage = Type.Union([Type.Literal('RUN'), Type.Literal('SKIP')]);
-    const route = Type.Object({
-      requestType: Type.Union([
-        Type.Literal('PLAN'), Type.Literal('REPLAN'),
-        Type.Literal('TASK_SPLIT'), Type.Literal('TASK_REPAIR'),
-        Type.Literal('INTERFACE_REPAIR'),
-      ]),
-      reason: Type.String({ minLength: 1 }),
-      scope: Type.Object({
-        featureRoots: Type.Array(Type.String({ minLength: 1 })),
-        milestoneRoots: Type.Array(Type.String({ minLength: 1 })),
-      }, { additionalProperties: false }),
-      stages: Type.Object({ feature: stage, milestone: stage, interface: stage }, { additionalProperties: false }),
-      constraints: Type.Optional(Type.Object({
-        preserveCompletedTasks: Type.Optional(Type.Boolean()),
-        preserveProductSemantics: Type.Optional(Type.Boolean()),
-      }, { additionalProperties: false })),
-    }, { additionalProperties: false });
-    result = Type.Optional(Type.Union([route, openResult()]));
-  } else if (role === 'tech_lead_critic') {
-    result = Type.Object({
-      issues: Type.Array(Type.Object({
-        severity: Type.Union([
-          Type.Literal('error'),
-          Type.Literal('major'),
-          Type.Literal('minor'),
-        ]),
-        message: Type.String({ minLength: 1 }),
-      }, { additionalProperties: false })),
-      summary: Type.String({ minLength: 1 }),
-    }, { additionalProperties: true });
-  } else if (role === 'pm') {
-    result = Type.Object({
-      reason: Type.String({ minLength: 1 }),
-      startDelivery: Type.Optional(Type.Boolean()),
-      guidance: Type.Optional(Type.String()),
-      decision: Type.Optional(Type.String()),
-      customerOutcomeSummary: Type.Optional(Type.String()),
-      questions: Type.Optional(Type.Array(Type.String())),
-    }, { additionalProperties: true });
   }
 
   if (role === 'tech_lead') {
@@ -902,13 +813,6 @@ export async function createDefaultPiRunSession(spec) {
               };
             }
             throw new Error(`ARIAD_ROLE_RESULT_SCHEMA_INVALID: role=${spec.role}; ${verdict.detail}`);
-          }
-          if (spec.role === 'test_engineer' && params.outcome === 'PASS') {
-            // The required ID set comes from the task spec's acceptance
-            // criteria (stable AC1..ACn); resolveRequiredCriterionIds falls
-            // back to deriving them from acceptanceCriteria when the caller
-            // did not pre-derive the explicit list.
-            validateTestPlanCoverage(spec.context?.task ?? {}, params.result?.testPlan?.testCases);
           }
           if (spec.role === 'pm' && params.outcome === 'NEEDS_HUMAN') {
             // Escalation whitelist: a human may only be summoned over the

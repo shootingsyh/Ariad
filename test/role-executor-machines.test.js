@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { resolveExecutorSignal, validateExecutorOperations } from '../src/v2/executor-dsl.js';
 import { milestoneMachine, subPlanMachine, adhocMachine } from '../src/v2/role-executor-machines.js';
 
-test('milestone roles follow the declared four-stage execution path', () => {
+test('milestone roles follow the declared developer-reviewer execution path', () => {
   let state = milestoneMachine.initial;
-  for (const expected of ['TEST_ENGINEER', 'TEST', 'REVIEW', 'COMPLETE']) {
+  for (const expected of ['REVIEW', 'COMPLETE']) {
     state = resolveExecutorSignal(milestoneMachine, state, 'PASS');
     assert.equal(state, expected);
   }

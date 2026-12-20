@@ -131,7 +131,7 @@ export const ARIAD_PI_PM_DOC_TOOLS = Object.freeze([
   'ariad_web_search', 'ariad_web_fetch',
 ]);
 
-const PI_EXECUTION_ROLES = Object.freeze(['developer', 'test_engineer', 'tester', 'artist']);
+const PI_EXECUTION_ROLES = Object.freeze(['developer', 'artist']);
 const PI_PLANNING_READ_ROLES = Object.freeze(['tech_lead_critic', 'plan_validator', 'project_debugger', 'interface_seal']);
 
 export function piToolsForTask({ role, taskKind } = {}) {

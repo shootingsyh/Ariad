@@ -9,49 +9,32 @@ import {
   MAX_CONSECUTIVE_INVALID_RESULT_SUBMISSIONS,
 } from '../src/runtime/pi-agent-session-provider.js';
 
-// The 2026-11-01 SRPG incident payload: a tester result carrying the seal
-// slots but no criteria. It validated under the old declared schema (where
-// criteria was Optional) and was rejected by the strict schema, ~1000
-// times in a row, because the model could not see the contract it was
-// actually judged by.
+// A reviewer payload whose checkUpdates status is outside done|not_done
+// must be invalid under the schema the model is shown.
 const incidentPayload = {
-  outcome: 'NOT_PASS',
-  summary: 'audio tests executed',
-  result: {
-    interfaceRealizations: [],
-    interfaceVerifications: [],
-    interfaceReviews: [],
-    discoveredIssues: [{ title: 'case failed', description: 'one playback case failed' }],
-  },
+  outcome: 'PASS',
+  summary: 'reviewed',
+  result: { checkUpdates: [{ checkId: 'c1', status: 'probably' }] },
 };
 
 const validTesterPayload = {
-  outcome: 'NOT_PASS',
-  summary: 'audio tests executed',
-  result: {
-    criteria: [{
-      criterionId: 'AC1',
-      status: 'FAILED',
-      evidenceType: 'runtime',
-      evidence: ['tc_battle_sfx.log'],
-      reason: 'one playback case failed',
-    }],
-    interfaceVerifications: [],
-  },
+  outcome: 'PASS',
+  summary: 'reviewed',
+  result: { checkUpdates: [{ checkId: 'c1', status: 'done', reason: 'unit tests pass' }] },
 };
 
 test('the incident payload is invalid under the schema the model is shown', () => {
-  assert.equal(Check(piDeclaredRoleResultToolSchema('tester'), incidentPayload), false);
-  assert.equal(Check(piRoleResultToolSchema('tester'), incidentPayload), false);
-  assert.equal(Check(piDeclaredRoleResultToolSchema('tester'), validTesterPayload), true);
+  assert.equal(Check(piDeclaredRoleResultToolSchema('reviewer'), incidentPayload), false);
+  assert.equal(Check(piRoleResultToolSchema('reviewer'), incidentPayload), false);
+  assert.equal(Check(piDeclaredRoleResultToolSchema('reviewer'), validTesterPayload), true);
 });
 
 test('guard trips after the configured number of consecutive invalid submissions', () => {
-  const guard = createResultSubmissionGuard('tester', 3);
+  const guard = createResultSubmissionGuard('reviewer', 3);
   const first = guard.validate(incidentPayload);
   assert.equal(first.ok, false);
   assert.equal(first.tripped, false);
-  assert.match(first.detail, /criteria/);
+  assert.ok(first.detail.length > 0);
   assert.equal(guard.validate(incidentPayload).tripped, false);
   const third = guard.validate(incidentPayload);
   assert.equal(third.ok, false);
@@ -60,7 +43,7 @@ test('guard trips after the configured number of consecutive invalid submissions
 });
 
 test('a valid submission resets the consecutive-invalid count', () => {
-  const guard = createResultSubmissionGuard('tester', 3);
+  const guard = createResultSubmissionGuard('reviewer', 3);
   guard.validate(incidentPayload);
   guard.validate(incidentPayload);
   assert.equal(guard.validate(validTesterPayload).ok, true);

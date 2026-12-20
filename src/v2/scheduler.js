@@ -17,7 +17,7 @@ import { controlTaskPolicyFailure, isAdhocAnalysis, queueOfTask, scopeOfTask, TA
 // slots. A task that starts an attempt on it holds a slot until the task
 // finishes (DONE/SKIPPED/OBSOLETE) or parks (NEEDS_HUMAN/SYSTEM_BLOCKED/
 // BLOCKED); while every slot is held, other tasks' local stages are not
-// dispatched, so a holding task runs developer -> test_engineer -> tester
+// dispatched, so a holding task runs developer -> reviewer
 // -> reviewer without losing its slot in between. Stages on other
 // resources (cloud roles) are unaffected and keep running in parallel.
 // The holds are task ids on the project record, re-validated against the
@@ -263,19 +263,6 @@ export class V2Scheduler {
     const project = this.store.getProject(projectId);
     if (!project) throw new Error(`unknown project: ${projectId}`);
 
-    // Upgrade pre-split READY tester work to Test Engineer. Never interrupt
-    // an in-flight tester; stopped/cancelled work is READY and safe to migrate.
-    for (const task of this.store.listTasksByStates(projectId, ['READY'])) {
-      if (task.state !== 'READY' || task.stage !== 'tester') continue;
-      const approved = [...(task.history ?? [])].reverse().find(h =>
-        h.type === 'ROLE_RESULT' && h.role === 'test_engineer' && h.outcome === 'PASS'
-      );
-      if (approved?.result?.testPlan?.testCases?.length) continue;
-      this.store.appendTaskHistory(task.id, task.version, {
-        type: 'TEST_ENGINEER_WORKFLOW_UPGRADE',
-        fromStage: 'tester', toStage: 'test_engineer', at: new Date().toISOString(),
-      }, { stage: 'test_engineer', execution: null });
-    }
     const allTasks = this.store.listAllTasks(projectId);
     let localHolders = adhocOnly ? [] : activeLocalLlmHolders(allTasks, project);
     const localHolderIds = new Set(localHolders.map(holder => holder.id));

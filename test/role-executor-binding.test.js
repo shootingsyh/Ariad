@@ -4,7 +4,7 @@ import { roleExecutorBinding } from '../src/v2/role-executor-binding.js';
 
 test('delivery stages belong to milestone executor', () => {
   for (const [stage, state] of Object.entries({
-    developer: 'DEVELOP', test_engineer: 'TEST_ENGINEER', tester: 'TEST',
+    developer: 'DEVELOP',
     reviewer: 'REVIEW', project_debugger: 'DEBUG',
   })) {
     const binding = roleExecutorBinding({ taskKind: 'MILESTONE_TASK', stage });

@@ -121,7 +121,7 @@ function seedStarted(store) {
   // d-task finished its developer stage and sits in READY for the next
   // stage: executed work, but neither frozen nor in flight (the SRPG
   // fix-cinematic shape).
-  store.upsertExecTask({ id: 'd-task', projectId: 'proj', state: 'READY', stage: 'test_engineer', history: [{ type: 'ROLE_RESULT', role: 'developer', outcome: 'PASS' }] });
+  store.upsertExecTask({ id: 'd-task', projectId: 'proj', state: 'READY', stage: 'reviewer', history: [{ type: 'ROLE_RESULT', role: 'developer', outcome: 'PASS' }] });
   // e-task has never started: dropping it is a legitimate plan change.
   store.upsertExecTask({ id: 'e-task', projectId: 'proj', state: 'READY', stage: 'developer', history: [] });
 }

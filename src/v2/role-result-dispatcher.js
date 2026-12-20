@@ -27,7 +27,7 @@ function latestResult(task) {
 }
 
 const DELIVERY_RESULT_STAGES = new Set([
-  'developer', 'test_engineer', 'tester', 'reviewer', 'ux_reviewer', 'project_debugger',
+  'developer', 'reviewer', 'ux_reviewer', 'project_debugger',
 ]);
 
 // ART_TASK stages with a dedicated executor route. The 'pm' stage an

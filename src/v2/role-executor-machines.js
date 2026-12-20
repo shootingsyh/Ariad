@@ -5,9 +5,7 @@ import { defineExecutorMachine } from './executor-dsl.js';
 export const milestoneMachine = defineExecutorMachine({
   id: 'milestone-executor', version: 1, initial: 'DEVELOP',
   states: {
-    DEVELOP: { operation: 'runDeveloper', transitions: { PASS: 'TEST_ENGINEER', RETRY: 'DEVELOP', ESCALATE: 'DEBUG' } },
-    TEST_ENGINEER: { operation: 'runTestEngineer', transitions: { PASS: 'TEST', FIX_PLAN: 'TEST_ENGINEER', RETRY: 'DEVELOP', ESCALATE: 'DEBUG' } },
-    TEST: { operation: 'runTester', transitions: { PASS: 'REVIEW', REPLAN_TESTS: 'TEST_ENGINEER', RETRY: 'DEVELOP', ESCALATE: 'DEBUG' } },
+    DEVELOP: { operation: 'runDeveloper', transitions: { PASS: 'REVIEW', RETRY: 'DEVELOP', ESCALATE: 'DEBUG' } },
     REVIEW: { operation: 'runReviewer', transitions: { PASS: 'COMPLETE', UX_REVIEW: 'UX_REVIEW', RETRY: 'DEVELOP', ESCALATE: 'DEBUG' } },
     UX_REVIEW: { operation: 'runUxReviewer', transitions: { PASS: 'COMPLETE', RETRY: 'DEVELOP', RETRY_ARTIST: 'ARTIST', ESCALATE: 'DEBUG' } },
     DEBUG: { operation: 'runDebugger', transitions: { REPAIRED: 'DEVELOP', ROUTE_ARTIST: 'ARTIST', ROUTE_PM: 'PM', WAIT_REPLAN: 'REPLAN_PENDING', NEEDS_HUMAN: 'FAILED' } },
@@ -21,7 +19,7 @@ export const milestoneMachine = defineExecutorMachine({
 // Art pipeline (design v2): an ART_TASK is production only - artist
 // produces, art_reviewer judges the files against the contract, and the
 // debugger is the escalation route, mirroring the milestone machine's
-// shape without the code stages (no developer/test_engineer/tester:
+// shape without the code stages (no developer/reviewer:
 // ART_TASKs have no code and no test plan).
 export const artMachine = defineExecutorMachine({
   id: 'art-executor', version: 1, initial: 'ARTIST',

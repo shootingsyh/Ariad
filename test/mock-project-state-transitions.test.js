@@ -71,18 +71,18 @@ test('mock project retries business failure through developer and then succeeds'
     resolveModelRef: (_projectId, role) => `test/${role}`,
     resolveModelConfig: (_modelRef, context) => {
       roleStarts.push(context.role);
-      if (context.role === 'tester') {
+      if (context.role === 'reviewer') {
         testerRuns += 1;
         return {
           kind: 'test',
-          model: 'tester',
+          model: 'reviewer',
           outcome: testerRuns === 1 ? 'NOT_PASS' : 'PASS',
           summary: testerRuns === 1 ? 'Mock verification failed.' : 'Mock verification passed.',
         };
       }
       return {
         kind: 'test',
-        result: context.role === 'test_engineer' ? { testPlan: { testCases: [{ entry: 'src/index.js', command: 'node --check src/index.js', covers: [], executionScope: ['src/index.js'] }] } } : {},
+        result: {},
         model: context.role,
         outcome: 'PASS',
         summary: `Mock ${context.role} completed.`,
@@ -110,18 +110,15 @@ test('mock project retries business failure through developer and then succeeds'
       roleResults.map(entry => [entry.role, entry.outcome]),
       [
         ['developer', 'PASS'],
-        ['test_engineer', 'PASS'],
-        ['tester', 'NOT_PASS'],
+        ['reviewer', 'NOT_PASS'],
         ['developer', 'PASS'],
-        ['test_engineer', 'PASS'],
-        ['tester', 'PASS'],
         ['reviewer', 'PASS'],
       ],
     );
-    assert.deepEqual(roleStarts, ['developer', 'test_engineer', 'tester', 'developer', 'test_engineer', 'tester', 'reviewer']);
+    assert.deepEqual(roleStarts, ['developer', 'reviewer', 'developer', 'reviewer']);
 
     assert.ok(snapshots.some(s => s.stage === 'developer' && s.state === 'WORKING'));
-    assert.ok(snapshots.some(s => s.stage === 'tester'));
+    assert.ok(snapshots.some(s => s.stage === 'reviewer'));
     assert.ok(snapshots.some(s => s.stage === 'reviewer'));
   } finally {
     await service.stop();
@@ -157,7 +154,7 @@ test('mock project system block is diagnosed and the debugger requeues it', asyn
       }
       return {
         kind: 'test',
-        result: context.role === 'test_engineer' ? { testPlan: { testCases: [{ entry: 'src/index.js', command: 'node --check src/index.js', covers: [], executionScope: ['src/index.js'] }] } } : {},
+        result: {},
         model: context.role,
         outcome: 'PASS',
         summary: `Recovered ${context.role} completed.`,
@@ -217,8 +214,6 @@ test('mock project system block is diagnosed and the debugger requeues it', asyn
         .map(entry => [entry.role, entry.outcome]),
       [
         ['developer', 'PASS'],
-        ['test_engineer', 'PASS'],
-        ['tester', 'PASS'],
         ['reviewer', 'PASS'],
       ],
     );
@@ -246,7 +241,7 @@ test('pause lets in-flight role settle but prevents next role dispatch until res
       }
       return {
         kind: 'test',
-        result: context.role === 'test_engineer' ? { testPlan: { testCases: [{ entry: 'src/index.js', command: 'node --check src/index.js', covers: [], executionScope: ['src/index.js'] }] } } : {},
+        result: {},
         model: context.role,
         outcome: 'PASS',
         summary: `Mock ${context.role} completed.`,

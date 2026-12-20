@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { executorTransitionFromResult } from '../src/v2/role-executor-transition.js';
 
-test('milestone signal advances developer to test engineer', () => {
+test('milestone signal advances developer to reviewer', () => {
   const t = executorTransitionFromResult({ taskKind: 'MILESTONE_TASK', stage: 'developer' }, 'PASS');
-  assert.equal(t.to, 'TEST_ENGINEER');
-  assert.deepEqual(t.patch, { state: 'READY', stage: 'test_engineer' });
+  assert.equal(t.to, 'REVIEW');
+  assert.deepEqual(t.patch, { state: 'READY', stage: 'reviewer' });
 });
 
 test('milestone reviewer completion becomes DONE', () => {
