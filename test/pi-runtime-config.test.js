@@ -244,6 +244,11 @@ test('Ariad generates local muse-inference provider configuration from role mode
   );
   assert.equal(config.providers.museinference.models[0].contextWindow, 131072);
   assert.deepEqual(
+    config.providers.museinference.models[0].inputLimits,
+    { images: { maxPerMessage: 8, maxPerRequest: 8 } },
+    'muse-inference caps a conversation at 8 images',
+  );
+  assert.deepEqual(
     config.providers.museinference.models.map(model => model.id),
     ['glimmer_1_5'],
   );

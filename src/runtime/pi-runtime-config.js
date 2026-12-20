@@ -185,6 +185,10 @@ function localProviderDefinition(provider, { llamaCppBaseUrl, museInferenceBaseU
       thinkingLevelMap: { minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
       // Matches `muse-inference serve --context 131072`.
       contextWindow: 131072,
+      // muse-inference rejects a conversation carrying more than 8
+      // images (400 invalid_image); declare the cap so Pi prunes older
+      // image parts instead of failing the whole session.
+      inputLimits: { images: { maxPerMessage: 8, maxPerRequest: 8 } },
     };
   }
   return {
@@ -225,6 +229,7 @@ export function buildAriadPiModelsConfig(roleModels = {}, {
         input: ['text', 'image'],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: definition.contextWindow,
+        ...(definition.inputLimits ? { inputLimits: definition.inputLimits } : {}),
         maxTokens: 16384,
       })),
     };

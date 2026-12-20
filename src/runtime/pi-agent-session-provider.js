@@ -702,6 +702,36 @@ export function mcpServersAllowedFor(spec) {
   return spec?.taskKind === 'ART_TASK';
 }
 
+
+// muse-inference accepts at most 8 images per conversation; a role
+// session that keeps reading screenshots accumulates image parts in its
+// history until every later request 400s (invalid_image). Keep only the
+// most recent images and replace older ones with a text placeholder so
+// the session survives instead of dying mid-task.
+export const MUSEINFERENCE_MAX_IMAGES = 8;
+export function pruneExcessImages(messages, maxImages = MUSEINFERENCE_MAX_IMAGES) {
+  if (!Array.isArray(messages)) return messages;
+  let total = 0;
+  for (const message of messages) {
+    if (Array.isArray(message?.content)) {
+      total += message.content.filter(part => part?.type === 'image').length;
+    }
+  }
+  if (total <= maxImages) return messages;
+  let drop = total - maxImages;
+  return messages.map(message => {
+    if (!Array.isArray(message?.content) || drop <= 0) return message;
+    const content = message.content.map(part => {
+      if (part?.type === 'image' && drop > 0) {
+        drop -= 1;
+        return { type: 'text', text: '[earlier image omitted: provider image limit]' };
+      }
+      return part;
+    });
+    return { ...message, content };
+  });
+}
+
 export async function createDefaultPiRunSession(spec) {
   const workspace = spec.workspace || process.cwd();
   const roleModels = spec.context?.roleModels ?? {};
@@ -783,6 +813,9 @@ export async function createDefaultPiRunSession(spec) {
       // boundary, bash confinement, reviewer limits) applies to every
       // role session, not only delivery/planning roles: a session's tool
       // surface is decided by its allowlist, but the policy floor is not.
+      if (target.provider === 'museinference') {
+        pi.on('context', event => ({ messages: pruneExcessImages(event.messages) }));
+      }
       pi.on('tool_call', event => {
         if (!event?.parentToolCallId && event?.toolName !== RESULT_TOOL) {
           runProgressGuard.noteToolCall(event.toolName, event?.input ?? event?.args ?? {});
