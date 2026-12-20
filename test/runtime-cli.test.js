@@ -66,3 +66,11 @@ test('ariad project begin-iteration runs through the CLI entry', () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('configuration setters parse their positional value (set-local-slots and boolean setters)', async () => {
+  const { parseCliArgs } = await import('../src/runtime/cli.js');
+  assert.equal(parseCliArgs(['project', 'set-local-slots', 'wordcount', '2']).goal, '2');
+  assert.equal(parseCliArgs(['project', 'set-local-slots', 'wordcount', 'none']).goal, 'none');
+  assert.equal(parseCliArgs(['project', 'set-ux-review', 'srpg', 'true']).goal, 'true');
+  assert.throws(() => parseCliArgs(['project', 'set-local-slots', 'wordcount']), /requires a value/);
+});

@@ -52,7 +52,7 @@ function usage() {
   ].join('\n');
 }
 
-function parse(argv) {
+export function parseCliArgs(argv) {
   if (argv[0] === 'setup') {
     if (argv.length !== 1) throw new Error(usage());
     return { scope: 'setup', action: null, name: null, projectsRoot: null };
@@ -107,6 +107,14 @@ function parse(argv) {
   }
   if (scope === 'config' && action === 'remove-provider') providerId = arguments_.shift() ?? null;
   if (scope === 'project' && action === 'slots-install') slotId = arguments_.shift() ?? null;
+  // Configuration setters take one positional value:
+  // set-ux-review/set-art-pipeline/set-debug-hold <name> true|false,
+  // set-local-slots <name> <n|none>. It rides the goal slot the
+  // daemon-request builder already reads for these actions.
+  if (scope === 'project' && ['set-ux-review', 'set-art-pipeline', 'set-debug-hold', 'set-local-slots'].includes(action)) {
+    if (!arguments_.length) throw new Error(`${action} requires a value`);
+    goal = arguments_.shift();
+  }
   if (scope === 'project' && action === 'set-role-models') {
     if (!arguments_.length) throw new Error('set-role-models requires JSON');
     roleModels = JSON.parse(arguments_.shift());
@@ -280,7 +288,7 @@ async function runWizardSession(root) {
 }
 
 export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
-  const { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, replanInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, dbFile, upToSeq, unreadOnly, artTaskId, artSummary, artArtifacts } = parse(argv);
+  const { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, replanInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, dbFile, upToSeq, unreadOnly, artTaskId, artSummary, artArtifacts } = parseCliArgs(argv);
   // Install-level role defaults (ariad config guide / assistant /
   // dashboard) are the create fallback: an operator who configured
   // defaults should not have to repeat them on every create. Explicit
@@ -482,7 +490,7 @@ export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
 }
 
 export function runAriadCli(argv = process.argv.slice(2)) {
-  const { scope, action, name, projectsRoot, slotId, dbFile, expectedSha256, discardPlanning, freshStore } = parse(argv);
+  const { scope, action, name, projectsRoot, slotId, dbFile, expectedSha256, discardPlanning, freshStore } = parseCliArgs(argv);
 
   if (scope === 'setup') {
     return {
