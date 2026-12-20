@@ -4,7 +4,6 @@ export const ARIAD_MODEL_ROLES = Object.freeze([
   'reviewer',
   'project_debugger',
   'tech_lead',
-  'tech_lead_critic',
   'pm',
 ]);
 
@@ -28,9 +27,10 @@ export function normalizeRoleModels(value = {}) {
   const allowed = new Set([...ARIAD_MODEL_ROLES, ...OPTIONAL_MODEL_ROLES]);
   const result = {};
   for (const [role, raw] of Object.entries(value)) {
-    // 0.7.9/0.8.0 persisted this now-removed role. Ignore it during migration;
-    // unified debugging always uses project_debugger.
-    if (role === 'system_debugger' || role === 'tester' || role === 'test_engineer') continue;
+    // Persisted manifests may carry now-removed roles (system_debugger,
+    // tester/test_engineer, and tech_lead_critic - removed 2026-12-19).
+    // Ignore them so old projects still start; the roles no longer exist.
+    if (role === 'system_debugger' || role === 'tester' || role === 'test_engineer' || role === 'tech_lead_critic') continue;
     if (!allowed.has(role)) throw new Error(`unknown Ariad model role: ${role}`);
     const model = String(raw ?? '').trim();
     if (!model || !model.includes('/')) {

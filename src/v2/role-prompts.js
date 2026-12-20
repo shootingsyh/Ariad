@@ -1,10 +1,10 @@
-/** Role prompt fragments and planner/critic prompt builders,
+/** Role prompt fragments and planner prompt builders,
  * extracted from default-roles.js. */
 import { acceptanceCriterionIds } from './acceptance.js';
 import { buildTechLeadPrompt } from './tech-lead-prompt.js';
 import { join, resolve } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { flowTasks, latestRoleResult, planningBatchRequests, predecessorResults } from './planning-helpers.js';
+import { planningBatchRequests, predecessorResults } from './planning-helpers.js';
 import { VersionedStore } from './versioned-store.js';
 import { derivedSweepAccounting } from './sweep-accounting.js';
 
@@ -80,8 +80,8 @@ export function plannerPublicPlan(plan) {
 // results carry only a stub (version + diffHash) - the plan itself
 // lives in the versioned store, never archived inside a task. Prompt
 // builders assemble the full payload (tasks, contracts, diff, derived
-// sweep accounting) from the store at dispatch time, so the critic
-// and the PM still judge the complete draft text (the 2026-11-01
+// sweep accounting) from the store at dispatch time, so the PM
+// still judges the complete draft text (the 2026-11-01
 // lesson) without every validator task warehousing another copy of
 // the tree. Legacy results that still embed the plan are used as-is.
 export function planPayloadFromStore(store, project, validation) {
@@ -192,7 +192,7 @@ export function plannerPrompt({ store, project, task, artifactRoot, artPipelineE
   if (purpose === 'PLANNER_FEATURES_NONFUNCTIONAL') {
     return [
       'You are the Tech Lead for Ariad, running feature pass 2 of 3: NON-FUNCTIONAL FEATURES.',
-      'Pass 1 (the functional feature tree and its documents) is already in the open draft and has been critic-reviewed. Grow the same tree with the non-functional features the product genuinely needs: infrastructure, runtime environment, build and packaging, compilation, test infrastructure and harnesses, tooling, platform support. Add only what the product needs; ceremony is not a feature.',
+      'Pass 1 (the functional feature tree and its documents) is already in the open draft. Grow the same tree with the non-functional features the product genuinely needs: infrastructure, runtime environment, build and packaging, compilation, test infrastructure and harnesses, tooling, platform support. Add only what the product needs; ceremony is not a feature.',
       'A non-functional feature is a feature contract plus a feature document, like any other feature. Its document must carry a Supports line naming the functional feature it serves (for example: Supports: battle-core (functional feature)). A non-functional feature that serves no named functional feature does not belong in the tree.',
       'Do NOT re-author functional features in this pass - if you spot a genuine defect in one, report it in your result instead. Do NOT author task-tree entries and do NOT refine interfaces - those are pass 3.',
       'Documents move before the database: feature document and .ariad/docs/FEATURES.md index entry for every feature you add or change, then the contract ops with ariad_tree_patch.',
@@ -209,7 +209,7 @@ export function plannerPrompt({ store, project, task, artifactRoot, artPipelineE
     return [
       buildTechLeadPrompt({ projectContext: context, schema: null }),
       initialRequests.length ? [
-        'SINGLE TL PASS (owner model 2026-12-19): author the WHOLE change set in this one pass - first the feature tree with user-perspective check lists and feature documents generated from the approved requirements (Supports line per feature document, FEATURES.md index), then the flat milestone task list claiming every check. No separate feature/dependencies/critic/repair passes exist.',
+        'SINGLE TL PASS (owner model 2026-12-19): author the WHOLE change set in this one pass - first the feature tree with user-perspective check lists and feature documents generated from the approved requirements (Supports line per feature document, FEATURES.md index), then the flat milestone task list claiming every check. No separate feature/dependencies/repair passes exist.',
         'After planning, commit the planning documents: git add .ariad/docs and commit with a concise planning message, then push if a remote is configured. Never stage .ariad/state.db or runtime state.',
       ].join('\n\n') : null,
       artPipelineEnabled ? [
@@ -219,7 +219,7 @@ export function plannerPrompt({ store, project, task, artifactRoot, artPipelineE
         'Contract completeness is mechanical and the validator enforces it: every output names a target path, a format, dimensions or duration as its media requires, style references where style matters, and at least one acceptance point; consumers names every task that will integrate the artifacts - re-verification after a fix is routed through that list, so an unnamed consumer is an unrecoverable one.',
         'Every consumer task wires dependsOn to the ART_TASK that produces its artifacts; one ART_TASK may serve several consumers of the same feature.',
       ].join('\n\n') : null,
-      task.input?.threePass ? 'FEATURE PASS 3 OF 3 - INTERFACES AND TASKS: passes 1 and 2 already authored the functional and non-functional feature tree with documents, and a critic reviewed each pass. Do NOT re-author the feature tree in this pass, except to repair a concrete defect you can name. Your work now: (1) refine every leaf feature contract to final form - exportedInterfaces plus behavior clauses at tester-decidable granularity; (2) author the milestone task tree referencing the features (FEATURE_TASK and INTEGRATION_TASK carry featureId, MILESTONE_TASK never does), including the tasks that build or verify the non-functional features; (3) keep the feature documents, the FEATURES.md index and the Supports declarations consistent with any contract you touch.' : null,
+      task.input?.threePass ? 'FEATURE PASS 3 OF 3 - INTERFACES AND TASKS: passes 1 and 2 already authored the functional and non-functional feature tree with documents. Do NOT re-author the feature tree in this pass, except to repair a concrete defect you can name. Your work now: (1) refine every leaf feature contract to final form - exportedInterfaces plus behavior clauses at tester-decidable granularity; (2) author the milestone task tree referencing the features (FEATURE_TASK and INTEGRATION_TASK carry featureId, MILESTONE_TASK never does), including the tasks that build or verify the non-functional features; (3) keep the feature documents, the FEATURES.md index and the Supports declarations consistent with any contract you touch.' : null,
       issueRequests.length ? [
         'ISSUE TRIAGE / ASSIGNMENT',
         'One or more planning requests are issues. Triage each against current repository reality and feature/interface ownership before changing the plan.',
@@ -267,9 +267,9 @@ export function plannerPrompt({ store, project, task, artifactRoot, artPipelineE
     const phaseName = task.input?.phase === 'nonfunctional' ? 'non-functional' : 'functional';
     return [
       'You are the Tech Lead for Ariad, repairing the ' + phaseName + ' feature pass.',
-      'The critic reviewed that pass and returned the findings below. Repair only the affected feature contracts and feature documents in the open database draft, using ariad_tree_patch applyOps and your document tools. Do not rewrite the whole feature tree, do not touch the other pass, and do not add unrelated scope.',
+      'The review of that pass returned the findings below. Repair only the affected feature contracts and feature documents in the open database draft, using ariad_tree_patch applyOps and your document tools. Do not rewrite the whole feature tree, do not touch the other pass, and do not add unrelated scope.',
       'Keep the Supports declarations and the FEATURES.md index consistent with every contract you touch.',
-      JSON.stringify({ context, critic: previous }, null, 2),
+      JSON.stringify({ context, review: previous }, null, 2),
       buildTechLeadPrompt({ projectContext: context, schema: null }),
     ].join('\n\n');
   }
@@ -283,22 +283,22 @@ export function plannerPrompt({ store, project, task, artifactRoot, artPipelineE
     // the system recomputes it from the diff at validation time.
     return [
       'You are Ariad\'s Tech Lead repair pass.',
-      'Repair only the affected parts of the open database draft using the critic findings below, with ariad_tree_patch applyOps. Do not rewrite or re-emit the complete project plan.',
+      'Repair only the affected parts of the open database draft using the review findings below, with ariad_tree_patch applyOps. Do not rewrite or re-emit the complete project plan.',
       'Do not add unrelated scope.',
-      'CRITIC FINDINGS ARE GRADED: repair the blocking findings. Advisory findings are optional - fix them when cheap, or decline each with a one-line reason in result.declinedAdvisory ([{issue, reason}]).',
+      'REVIEW FINDINGS ARE GRADED: repair the blocking findings. Advisory findings are optional - fix them when cheap, or decline each with a one-line reason in result.declinedAdvisory ([{issue, reason}]).',
       ownerRequests.length ? [
         'OWNER INSTRUCTION PROTECTION (LOCAL_REPLAN)',
-        'This batch carries an owner instruction, quoted below. Draft elements that implement it are protected: never remove, revert, or hollow them out to satisfy a critic finding. If a blocking critic finding cannot be fixed without undoing the owner instruction, leave the element in place and report the conflict explicitly in your result summary - the conflict escalates to the PM and the human; it is never resolved by silently dropping the owner instruction.',
+        'This batch carries an owner instruction, quoted below. Draft elements that implement it are protected: never remove, revert, or hollow them out to satisfy a review finding. If a blocking review finding cannot be fixed without undoing the owner instruction, leave the element in place and report the conflict explicitly in your result summary - the conflict escalates to the PM and the human; it is never resolved by silently dropping the owner instruction.',
         JSON.stringify({ ownerInstructions: ownerRequests.map(item => item.request?.instruction ?? null) }, null, 2),
       ].join('\n\n') : null,
       SWEEP_ACCOUNTING_MANDATE,
       repairRevisionRequests.length ? [
         'VERBATIM-PROTECTED STRINGS (PM PLAN REVISION)',
-        'This batch continues a PM-rejected draft. The PM revision review in this batch requests quotes required wording and lists (acceptance clauses, media and deliverable names) character-for-character. Those quoted strings are protected: never paraphrase, merge, split, rename, or drop them, and never let a critic finding rewrite them. Repair structural defects around them - malformed shells, missing parents, broken hierarchy - never through them. If a critic finding asks you to change a quoted clause or list, treat that finding as out of scope and leave the quoted text untouched.',
+        'This batch continues a PM-rejected draft. The PM revision review in this batch requests quotes required wording and lists (acceptance clauses, media and deliverable names) character-for-character. Those quoted strings are protected: never paraphrase, merge, split, rename, or drop them, and never let a review finding rewrite them. Repair structural defects around them - malformed shells, missing parents, broken hierarchy - never through them. If a review finding asks you to change a quoted clause or list, treat that finding as out of scope and leave the quoted text untouched.',
         JSON.stringify({ revisionRequests: repairRevisionRequests }, null, 2),
       ].join('\n\n') : null,
 
-      JSON.stringify({ context, critic: previous }, null, 2),
+      JSON.stringify({ context, review: previous }, null, 2),
       buildTechLeadPrompt({ projectContext: context, schema: null }),
     ].filter(Boolean).join('\n\n');
   }
@@ -306,111 +306,3 @@ export function plannerPrompt({ store, project, task, artifactRoot, artPipelineE
   return buildTechLeadPrompt({ projectContext: context, schema: null });
 }
 
-export function criticPrompt({ store, project, task, artifactRoot, artPipelineEnabled = false }) {
-  const validation = predecessorResults(store, task)[0]?.result ?? null;
-  if (task.input?.purpose === 'PLANNER_CRITIC_FEATURES') {
-    const phase = task.input?.phase === 'nonfunctional' ? 'nonfunctional' : 'functional';
-    const shared = [
-      'Return ISSUES only for defects in this pass. Pre-existing plan content this pass did not create or change is out of scope: report such concerns in result.observations only.',
-      'Submit the critic result through the structured role-result mechanism when available. Use outcome CLEAN|MINOR_ONLY|ISSUES and include result.issues plus result.summary. Use MINOR_ONLY when only non-blocking polish remains. Terminal prose or JSON is NOT a result.',
-      'Grade every issue with a severity field, "blocking" or "advisory": blocking only for defects that make this pass unpromotable; an ISSUES verdict whose issues are all advisory opens no repair round - the findings are recorded and ride along.',
-    ];
-    const lines = phase === 'functional' ? [
-      'You are the delivery-plan critic for Ariad, reviewing feature pass 1 of 3 (functional features) - this pass only, not the whole plan.',
-      'The Tech Lead authored or revised the functional feature contracts and their documents in the open DB draft; the deterministic phase validation result and the contracts diff against the production version are in the payload. The full current contract list is not embedded: it is in the file named by plan.planFile in the payload - read it when you need the whole tree. There is deliberately no task tree and no interface refinement yet - those are later passes - so their absence is not an issue.',
-      'Judge this pass on five things. (1) ALIGNMENT: the top-level features track the structure of the approved requirements document (.ariad/docs/REQUIREMENTS.md - read it), and every lower feature refines exactly one parent feature. (2) SUPPORTS: every feature document states what the feature supports - a root feature names the requirements section or direction, a child feature names its parent. Read the documents under .ariad/docs/features/; a feature without a Supports declaration, or one naming nothing real, is an ISSUE. (3) NO AMBIGUITY: leaf checks sit at user-decidable granularity - states, action order, preconditions, exception and silent-failure behavior; a leaf defined by a vague verb alone is an ISSUE. (4) PURITY: no non-functional features (infrastructure, environment, build, packaging, test scaffolding) and no task-tree work in this pass. (5) DOCUMENTS: every added or changed feature has its document and a FEATURES.md index entry.',
-      'Fidelity granularity applies at this pass too: an enumerated requirement clause buried in the middle of a paragraph still needs a carrying feature; headline-level coverage of a clause-list section is an ISSUE.',
-      ...shared,
-    ] : [
-      'You are the delivery-plan critic for Ariad, reviewing feature pass 2 of 3 (non-functional features) - this pass only, not the whole plan.',
-      'The functional feature tree (pass 1) is already in the draft and was reviewed; the phase validation result and the contracts diff are in the payload, and the full current contract list is in the file named by plan.planFile - read it when you need the whole tree. Judge only what this pass added or changed.',
-      'Judge this pass on four things. (1) SUPPORTS: every non-functional feature document names the functional feature it serves; one that serves nothing named, or names a feature that does not exist in the draft, is an ISSUE. (2) NECESSITY AND PURITY: each non-functional feature is a real product need - infrastructure, environment, build or packaging, compilation, test infrastructure, tooling, platform - not ceremony; and this pass did not re-author functional checks or task-tree entries. (3) DOCUMENTS: a feature document and a FEATURES.md index entry for every added or changed feature. (4) INTEGRITY: the pass-1 functional tree is intact - no functional contract was silently rewritten or dropped.',
-      ...shared,
-    ];
-    return [
-      ...lines,
-      JSON.stringify({
-        project: { id: project.id, spec: project.spec ?? null },
-        phase,
-        validation,
-        plan: planPayloadFromStore(store, project, validation),
-      }, null, 2),
-    ].join('\n\n');
-  }
-  let batchRequests = [];
-  let techLeadResults = [];
-  try {
-    batchRequests = planningBatchRequests(store, task).map(item => ({
-      purpose: item.request?.purpose ?? null,
-      issueId: item.request?.issueId ?? null,
-      title: item.request?.issue?.title ?? null,
-      ...(item.request?.purpose === 'PM_PLAN_REVISION' ? {
-        rejectedDraftVersion: item.request?.rejectedDraftVersion ?? null,
-        reason: item.request?.reason ?? null,
-        guidance: item.request?.guidance ?? null,
-      } : {}),
-    }));
-    const siblings = flowTasks(store, task);
-    const summarize = (stage, sibling) => {
-      const entry = sibling ? latestRoleResult(sibling) : null;
-      if (!entry) return null;
-      return {
-        stage,
-        outcome: entry.outcome ?? null,
-        summary: entry.summary ?? null,
-      };
-    };
-    techLeadResults = [
-      ...['features-functional', 'features-nonfunctional', 'decompose', 'dependencies']
-        .map(name => summarize(name, siblings.find(item => item.id?.endsWith(`:${name}`)))),
-      ...siblings
-        .filter(item => /:repair-\d+$/.test(item.id ?? ''))
-        .sort((a, b) => String(a.id).localeCompare(String(b.id)))
-        .map(sibling => summarize(String(sibling.id).split(':').pop(), sibling)),
-    ].filter(Boolean);
-  } catch {
-    // Batch context is advisory prompt material; never fail the prompt over it.
-    batchRequests = [];
-    techLeadResults = [];
-  }
-  // Plan diff + derived sweep accounting are assembled from the
-  // store by planPayloadFromStore (owner design, 2026-11-22): the
-  // validator result names the draft version and the diffHash; the
-  // payload content is loaded from the draft itself, never archived
-  // in the validator task, so it cannot be lost between passes.
-  // The payload carries the diff only; the full draft text is in
-  // the workspace file named by planFile, for on-demand reading.
-  const planPayload = planPayloadFromStore(store, project, validation);
-  const sweepAccounting = planPayload?.sweepAccounting ?? null;
-  const planDiff = planPayload?.diff ?? null;
-  return [
-    'You are Ariad\'s delivery-plan critic.',
-    'BATCH SCOPE: You are reviewing exactly one planning batch. Its requests and the Tech Lead results for it are included below as batchRequests and techLeadResults.',
-    'PLAN DIFF AND SWEEP ACCOUNTING: the payload planDiff is the system-computed diff of the draft against the production version (added / removed / changed, with field-level from/to detail), and sweepAccounting is derived from that diff - every pre-existing task is accounted for by construction, so never report it missing. Judge the diff against this batch\'s purpose: a batch opened to change something whose diff does not contain the change is an ISSUE, and a change that silently drops or empties a field of an existing task (acceptanceCriteria, testStrategy, dependsOn) is an ISSUE - name the task and the field.',
-    'Review what this batch produced or changed, and its consistency with the surrounding accepted plan. Properties of the pre-existing accepted plan that this batch did not create or modify are out of scope: if you notice such a concern, report it in result.observations only - never in result.issues - and do not let it change your outcome.',
-    'Return ISSUES only for defects in this batch\'s own product: a wrong triage or assignment, a broken boundary or dependency change it introduced, or artifacts it wrote.',
-    'Review the candidate v2 delivery plan and validator result. Focus on logical-tree quality, milestone structure, project-wide completeness, missing integration/testing responsibility, invalid milestone direction, missing dependencies, over-broad serialization, bad hierarchy, and tasks that are too large.',
-    'A plan is incomplete if it only describes the next milestone while known project goals/features clearly continue beyond it. Near-term work may be detailed and later milestones coarse, but the plan must still reach the known project root.',
-    'For takeover, explicitly compare authoritative roadmap/milestone/docs against BOTH the logical tree and milestone list. If known major later scope appears in the sources or logical tree but disappears from milestones, return ISSUES. Reject placeholder/unused/TBD milestones that do not represent a real checkpoint.',
-    'FIDELITY TO THE APPROVED REQUIREMENTS: read .ariad/docs/REQUIREMENTS.md - above all its delta - and compare it against the plan diff in the payload (planDiff / plan.diff): every addition or change this batch makes is there with field-level from/to. The full draft text is in the file named by plan.planFile - read it when a requirement is carried by an unchanged task or you need the full context of a changed task beyond the diff. Return ISSUES when a delta addition or change is carried only by verification or regression tasks with no production task and no concrete existing evidence; when an enumerated requirement is diluted into generic acceptance language or covered only in part (a list covered only in part is not covered); or when a visual or media gap has no concrete art task with named deliverables, or visual tasks lack ux.required. The gap-analysis disposition in the Tech Lead result is part of what you review: a missing disposition, or one that rests on asset names and counts alone for enumerated qualities, is an ISSUE. Granularity is part of fidelity: a disposition or acceptance that accounts at section-headline level while the document enumerates individual clauses inside a paragraph (action sets, expression or scar variants, effects lists) is an ISSUE.',
-    'VERBATIM FIDELITY: when this batch continues a PM-rejected draft, the PM revision review in batchRequests quotes required wording and lists character-for-character. Those quoted strings are protected: a draft that paraphrases, merges, or drops them fails fidelity even if its structure is clean, and a finding that asks for them to be reworded is out of scope. A critic CLEAN on a draft missing a quoted clause is a missed defect.',
-    'SUPPORTS DECLARATIONS: every feature in the draft must declare what it supports, in its feature document - a root functional feature names the requirements section or direction it supports, a child feature names its parent feature, and a non-functional feature names the functional feature it serves. A feature whose document declares no support target, or a non-functional feature serving no named functional feature, is an ISSUE.',
-    ...(artPipelineEnabled ? [
-      'ART CONTRACTS (this project runs the art pipeline): judge every ART_TASK in the diff for contract completeness - contract.inputs carrying the context the artist needs (the approved UX design outline when the project has one, the project art reference document, the batch style mothers and existing assets, and the story/location background; empty inputs, or style references that point only outside the project art documents, are a blocking ISSUE); mediaType set; every contract output carrying a target path, a format, dimensions (image/video) or duration (video/audio), style references where style matters, and acceptance points the art reviewer can check against the file itself; contract.consumers naming every integrating task; every consumer wired with dependsOn to its ART_TASK. An ART_TASK with a vague or incomplete contract is a blocking ISSUE: separation amplifies rework when contracts are vague, and the contract is the only thing the art reviewer judges against. Artifact production riding on an ordinary task (art.required outside an ART_TASK) is a blocking ISSUE. For a batch triaging an artifact-defect issue, a fix ART_TASK without a re-verification task for each affected consumer is a blocking ISSUE.',
-    ] : []),
-    'TASK TARGETS: a delivery task changes project files only. Return ISSUES for any task in this batch whose deliverable requires a delivery role to modify Ariad-held data - the spec tree, a stored test plan, task records, anything persisted in the project state database. Corrections to such data belong to the Tech Lead, made through ariad_tree_patch in this same batch and carried in the spec of the task that will produce the plan, never delegated to a delivery task.',
-    'Submit the critic result through the provider\'s structured role-result mechanism when available. Use outcome CLEAN|MINOR_ONLY|ISSUES and include result.issues plus result.summary. Terminal prose or JSON is NOT a result; if you do not submit through the structured mechanism, the attempt fails.',
-    'On round 3, use MINOR_ONLY when only non-blocking polish remains.',
-    'GRADE EVERY ISSUE (owner brief, 2026-12-03): every entry in result.issues carries a severity field, "blocking" or "advisory". Blocking is reserved for defects that make the plan unpromotable - broken structure or dependencies, missing required work, fidelity failures against the approved requirements. Everything else (style, polish, trade-off preferences, optional hardening) is advisory: it is recorded, the Tech Lead may decline it with a one-line reason, and an ISSUES verdict whose issues are ALL advisory opens no repair rounds - the batch proceeds and your findings ride along to the PM review. If you cannot decide, ask whether the plan would be wrong to land as-is; if not, the issue is advisory.',
-    JSON.stringify({
-      project: { id: project.id, spec: project.spec ?? null },
-      round: task.input?.round ?? null,
-      validation,
-      batchRequests,
-      techLeadResults,
-      sweepAccounting,
-      planDiff,
-      plan: planPayload,
-    }, null, 2),
-  ].join('\n\n');
-}

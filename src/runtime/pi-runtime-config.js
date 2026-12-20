@@ -95,10 +95,9 @@ const ARIAD_PI_READONLY_PROJECT_TOOLS = Object.freeze([
   'ariad_memory_search', 'ariad_session_history', 'ariad_role_result',
 ]);
 
-// Planning read tier: critics, plan validators, debugger and seal
-// checker sessions judge artifacts and code; they never execute or edit.
-// (The Critic session that ran `find /` across the host had been handed
-// the full delivery set, bash included.) The PM is the one exception:
+// Planning read tier: plan validators, debugger and seal checker
+// sessions judge artifacts and code; they never execute or edit. The
+// PM is the one exception:
 // it owns the requirements document and uses the PM document tier below.
 export const ARIAD_PI_PLANNING_READ_TOOLS = Object.freeze([
   'read', 'grep', 'find', 'ls',
@@ -132,7 +131,7 @@ export const ARIAD_PI_PM_DOC_TOOLS = Object.freeze([
 ]);
 
 const PI_EXECUTION_ROLES = Object.freeze(['developer', 'artist']);
-const PI_PLANNING_READ_ROLES = Object.freeze(['tech_lead_critic', 'plan_validator', 'project_debugger', 'interface_seal']);
+const PI_PLANNING_READ_ROLES = Object.freeze(['plan_validator', 'project_debugger', 'interface_seal']);
 
 export function piToolsForTask({ role, taskKind } = {}) {
   if (taskKind === 'ADHOC_ANALYSIS') return [...ARIAD_PI_REVIEW_TOOLS];

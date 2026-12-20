@@ -127,7 +127,7 @@ test('only the PM tier and the artist receive the web research tools', () => {
   const artist = piToolsForTask({ role: 'artist', taskKind: 'ART_TASK' });
   assert.equal(artist.includes('ariad_web_search'), true, 'artist must have web search');
   assert.equal(artist.includes('ariad_web_fetch'), true, 'artist must have web fetch');
-  for (const role of ['tech_lead', 'tech_lead_critic', 'plan_validator', 'project_debugger', 'developer', 'reviewer']) {
+  for (const role of ['tech_lead', 'plan_validator', 'project_debugger', 'developer', 'reviewer']) {
     const tools = piToolsForTask({ role, taskKind: 'PLANNING_TASK' });
     assert.equal(tools.includes('ariad_web_search'), false, `${role} must not have web search`);
     assert.equal(tools.includes('ariad_web_fetch'), false, `${role} must not have web fetch`);

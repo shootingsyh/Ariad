@@ -355,7 +355,7 @@ a{color:inherit}
   Array.from(document.querySelectorAll('.tab')).forEach(function(t){t.onclick=function(){setView(t.getAttribute('data-view'))}});
   async function postJson(url,body){var r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body||{})});var t=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(t.error||('HTTP '+r.status));return t}
   var CFG_KEY_PROVIDERS=[['openai','OpenAI'],['anthropic','Anthropic (Claude)'],['google','Google (Gemini)'],['deepseek','DeepSeek'],['meta','Meta']];
-  var CFG_ROLES=['tech_lead','tech_lead_critic','pm','project_debugger','developer','tester','reviewer','artist'];
+  var CFG_ROLES=['tech_lead','pm','project_debugger','developer','tester','reviewer','artist'];
   var cfgState=null;
   function costLabel(m){return m&&m.cost?(' $'+m.cost.input+'/$'+m.cost.output):''}
   async function loadConfig(){

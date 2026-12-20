@@ -12,10 +12,10 @@ test('milestone roles follow the declared developer-reviewer execution path', ()
   assert.equal(milestoneMachine.states.COMPLETE.operation, null);
 });
 
-test('sub-plan validation and critic failures retry through TL', () => {
+test('sub-plan validation failures retry through TL', () => {
   assert.equal(resolveExecutorSignal(subPlanMachine, 'PLAN', 'PASS'), 'VALIDATE');
   assert.equal(resolveExecutorSignal(subPlanMachine, 'VALIDATE', 'RETRY'), 'PLAN');
-  assert.equal(resolveExecutorSignal(subPlanMachine, 'CRITIQUE', 'ESCALATE'), 'DEBUG');
+  assert.equal(resolveExecutorSignal(subPlanMachine, 'VALIDATE', 'PASS'), 'COMPLETE');
   assert.equal(resolveExecutorSignal(subPlanMachine, 'DEBUG', 'NEEDS_HUMAN'), 'FAILED');
 });
 

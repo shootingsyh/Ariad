@@ -11,10 +11,10 @@ import {
   readPiModelsConfig,
 } from '../src/runtime/config-service.js';
 import { ensureLocalPiModelsConfig } from '../src/runtime/pi-agent-session-provider.js';
+import { normalizeRoleModels, requireCompleteRoleModels, ARIAD_MODEL_ROLES } from '../src/runtime/role-models.js';
 
 const ALL_ROLES = {
   tech_lead: 'mycloud/qwen3.8-27b',
-  tech_lead_critic: 'mycloud/qwen3.8-27b',
   pm: 'mycloud/qwen3.8-27b',
   developer: 'mycloud/qwen3.8-27b',
   tester: 'mycloud/qwen3.8-27b',
@@ -205,4 +205,15 @@ test('loopback providers get the placeholder key Pi requires; runtime refreshes 
   service.upsertCustomProvider('other', { baseUrl: 'https://api.other.com/v1', models: [{ id: 'm' }] });
   await service.validateRoleModels({ pm: 'x/y' });
   assert.equal(factoryCalls, afterFirst + 1, 'a models.json write invalidates the cached runtime');
+});
+
+test('role models: a persisted manifest carrying the removed tech_lead_critic role still normalizes (old projects start)', () => {
+  const legacy = Object.fromEntries(
+    [...ARIAD_MODEL_ROLES, 'tech_lead_critic'].map(role => [role, 'mycloud/qwen3.8-27b']),
+  );
+  const normalized = normalizeRoleModels(legacy);
+  assert.equal('tech_lead_critic' in normalized, false);
+  assert.deepEqual(Object.keys(normalized).sort(), [...ARIAD_MODEL_ROLES].sort());
+  // Completeness no longer requires the removed role either.
+  assert.deepEqual(requireCompleteRoleModels(legacy), normalized);
 });

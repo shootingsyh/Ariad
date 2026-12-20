@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { runAriadRuntimeCli } from '../src/runtime/cli.js';
 
-const roles = ['artist', 'developer', 'tester', 'reviewer', 'project_debugger', 'tech_lead', 'tech_lead_critic', 'pm'];
+const roles = ['artist', 'developer', 'tester', 'reviewer', 'project_debugger', 'tech_lead', 'pm'];
 
 test('standalone CLI controls detached daemon and projects without OpenClaw', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ariad-daemon-cli-'));

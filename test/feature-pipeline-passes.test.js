@@ -4,9 +4,8 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { plannerFlowTasks, usesThreePassFlow } from '../src/v2/planner-flow.js';
-import { planningPhaseSkipIds } from '../src/v2/planning-helpers.js';
 import { createDefaultV2Roles } from '../src/v2/default-roles.js';
-import { plannerPrompt, criticPrompt, planPayloadFromStore } from '../src/v2/role-prompts.js';
+import { plannerPrompt, planPayloadFromStore } from '../src/v2/role-prompts.js';
 import { buildTechLeadPrompt } from '../src/v2/tech-lead-prompt.js';
 import { VersionedStore } from '../src/v2/versioned-store.js';
 import { recordRequirementsApproval } from '../src/v2/project-docs.js';
@@ -14,8 +13,8 @@ import { recordRequirementsApproval } from '../src/v2/project-docs.js';
 // Three-pass feature pipeline (owner decision, 2026-11-01): the single
 // Tech Lead decomposition of a version-planning batch is split into
 // (1) functional features, (2) non-functional features, (3) interfaces +
-// tasks. Each feature pass is closed by the deterministic validator and
-// the critic - never an intermediate PM gate - and the PM reviews the
+// tasks. Each feature pass is closed by the deterministic validator -
+// never an intermediate PM gate - and the PM reviews the
 // complete plan once at the end. Support relationships are declared as
 // plain text in the feature documents (a Supports line); no new schema.
 
@@ -50,29 +49,6 @@ test('non-version batches keep the single-pass flow', () => {
   const authoring = plannerFlowTasks('batch-r', [{ id: 'x', request: { purpose: 'REQUIREMENTS_AUTHORING' }, context: {} }]);
   assert.equal(authoring.length, 1);
   assert.equal(authoring[0].input.purpose, 'REQUIREMENTS_AUTHORING');
-});
-
-test('planningPhaseSkipIds names only the phase repair task', () => {
-  const base = { input: { planningBatchId: 'batch-2-2', purpose: 'PLANNER_CRITIC_FEATURES', phase: 'functional' } };
-  assert.deepEqual(planningPhaseSkipIds(base), ['planner:batch-2-2:repair-functional']);
-  assert.deepEqual(
-    planningPhaseSkipIds({ input: { planningBatchId: 'batch-2-2', purpose: 'PLANNER_CRITIC_FEATURES', phase: 'nonfunctional' } }),
-    ['planner:batch-2-2:repair-nonfunctional'],
-  );
-  assert.deepEqual(planningPhaseSkipIds({ input: { planningBatchId: 'batch-2-2', purpose: 'PLANNER_CRITIC', round: 1 } }), []);
-});
-
-test('a clean phase critic skips only its own phase repair', () => {
-  const roles = createDefaultV2Roles({ store: { listPlanningRequests: () => [] }, workspace: '/tmp' });
-  const task = {
-    id: 'planner:batch-2-2:critic-functional', projectId: 'P', taskKind: 'PLANNING',
-    stage: 'tech_lead_critic', flowId: 'planner:P:batch-2-2',
-    input: { planningBatchId: 'batch-2-2', purpose: 'PLANNER_CRITIC_FEATURES', phase: 'functional' },
-    history: [],
-  };
-  const out = roles.tech_lead_critic.transition({ task, result: { outcome: 'CLEAN', summary: 'ok', result: {} } });
-  assert.equal(out.state, 'DONE');
-  assert.deepEqual(out.skipTaskIds, ['planner:batch-2-2:repair-functional']);
 });
 
 function phaseValidatorSetup({ withDraft = true } = {}) {
@@ -151,29 +127,4 @@ test('feature pass prompts carry the split, the Supports rule and the accounting
   const legacy = plannerPrompt({ store, project, artifactRoot: '/tmp', task: { id: 't4', projectId: 'P', input: { purpose: 'PLANNER_DECOMPOSE', requests: [] } } });
   assert.doesNotMatch(legacy, /FEATURE PASS 3 OF 3/);
   assert.match(buildTechLeadPrompt({ projectContext: {}, schema: null }), /Supports declarations/);
-});
-
-test('phase critic prompts judge alignment, supports and ambiguity for their pass only', () => {
-  const flow = 'planner:P:batch-9-9';
-  const mk = phase => {
-    const validate = {
-      id: `planner:batch-9-9:validate-${phase}`, projectId: 'P', flowId: flow,
-      history: [{ type: 'ROLE_RESULT', role: 'plan_validator', outcome: 'PASS', result: { valid: true, phase, plan: { source: 'db-draft-features', phase, contracts: [] } } }],
-    };
-    const criticTask = {
-      id: `planner:batch-9-9:critic-${phase}`, projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead_critic',
-      flowId: flow, input: { planningBatchId: 'batch-9-9', purpose: 'PLANNER_CRITIC_FEATURES', phase },
-      dependsOn: [validate.id], history: [],
-    };
-    const store = { listPlanningRequests: () => [], listTasks: () => [validate, criticTask], listAllTasks: () => [validate, criticTask], listTasksByStates: () => [validate, criticTask], listTasksByFlow: () => [validate, criticTask], listTasksByScope: () => [validate, criticTask]};
-    return criticPrompt({ store, project: { id: 'P', spec: 'spec' }, task: criticTask, artifactRoot: '/tmp' });
-  };
-  const functional = mk('functional');
-  assert.match(functional, /feature pass 1 of 3/);
-  assert.match(functional, /SUPPORTS/);
-  assert.match(functional, /NO AMBIGUITY/);
-  const nonfunctional = mk('nonfunctional');
-  assert.match(nonfunctional, /feature pass 2 of 3/);
-  assert.match(nonfunctional, /serves/);
-  assert.match(nonfunctional, /INTEGRITY/);
 });

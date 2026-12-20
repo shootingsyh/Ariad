@@ -11,7 +11,7 @@ import { promoteVersionedDraft } from '../src/v2/versioned-promotion.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectDocsRoot, recordRequirementsApproval, recordUxDesignApproval } from '../src/v2/project-docs.js';
-import { plannerPrompt, criticPrompt } from '../src/v2/role-prompts.js';
+import { plannerPrompt } from '../src/v2/role-prompts.js';
 
 const MEDIA_CONTRACT = { id: 'media', nodeType: 'feature', checks: [{ id: 'c1', text: 'Media assets exist.' }], };
 
@@ -233,16 +233,6 @@ test('planner prompt carries the art rules only when the pipeline is enabled', (
   const disabled = plannerPrompt({ store: STUB_STORE, project, artifactRoot: '/tmp', task });
   assert.ok(!disabled.includes('ART PIPELINE (ENABLED FOR THIS PROJECT)'));
   assert.ok(!disabled.includes('ARTIFACT-DEFECT TRIAGE'));
-});
-
-test('critic prompt carries contract completeness only when the pipeline is enabled', () => {
-  const project = { id: 'P', spec: 'spec', mode: 'NEW' };
-  const task = { id: 'c1', projectId: 'P', input: { purpose: 'PLANNER_CRITIC' }, history: [] };
-  const enabled = criticPrompt({ store: STUB_STORE, project, artifactRoot: '/tmp', task, artPipelineEnabled: true });
-  assert.match(enabled, /ART CONTRACTS \(this project runs the art pipeline\)/);
-  assert.match(enabled, /contract completeness/);
-  const disabled = criticPrompt({ store: STUB_STORE, project, artifactRoot: '/tmp', task });
-  assert.ok(!disabled.includes('ART CONTRACTS'));
 });
 
 // UX design gate (owner rule, 2026-12-06): a UI project settles its

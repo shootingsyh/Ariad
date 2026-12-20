@@ -66,7 +66,6 @@ export function debuggerAutoCarry(task, result) {
 export function plannerHomeStage(purpose) {
   if (purpose === 'PLANNER_PM_REVIEW' || purpose === 'REQUIREMENTS_AUTHORING') return 'pm';
   if (typeof purpose === 'string' && purpose.includes('VALIDATE')) return 'plan_validator';
-  if (typeof purpose === 'string' && purpose.includes('CRITIC')) return 'tech_lead_critic';
   return 'tech_lead';
 }
 

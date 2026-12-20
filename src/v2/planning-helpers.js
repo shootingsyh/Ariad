@@ -94,34 +94,6 @@ export function strategyEpoch(task) {
   ).length;
 }
 
-export function planningSkipIds(task, round) {
-  const batchId = task.input?.planningBatchId;
-  if (!batchId) return [];
-  const id = name => `planner:${batchId}:${name}`;
-  if (round === 1) return [
-    id('repair-1'),
-    id('validate-2'), id('critic-2'), id('repair-2'),
-    id('validate-3'), id('critic-3'), id('repair-3'),
-  ];
-  if (round === 2) return [
-    id('repair-2'),
-    id('validate-3'), id('critic-3'), id('repair-3'),
-  ];
-  if (round === 3) return [id('repair-3')];
-  return [];
-}
-
-// Three-pass feature pipeline: a clean phase critic skips only its own
-// phase repair task; the next pass then proceeds from the reviewed
-// phase draft.
-export function planningPhaseSkipIds(task) {
-  const batchId = task.input?.planningBatchId;
-  if (!batchId || task.input?.purpose !== 'PLANNER_CRITIC_FEATURES') return [];
-  if (task.input?.phase === 'functional') return [`planner:${batchId}:repair-functional`];
-  if (task.input?.phase === 'nonfunctional') return [`planner:${batchId}:repair-nonfunctional`];
-  return [];
-}
-
 export function planningBatchRequests(store, task) {
   const batchId = task.input?.planningBatchId;
   if (!batchId) return [];

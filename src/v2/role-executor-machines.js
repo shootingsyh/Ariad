@@ -37,8 +37,7 @@ export const subPlanMachine = defineExecutorMachine({
   id: 'sub-plan-executor', version: 1, initial: 'PLAN',
   states: {
     PLAN: { operation: 'runTechLead', transitions: { PASS: 'VALIDATE', RETRY: 'PLAN', ESCALATE: 'DEBUG' } },
-    VALIDATE: { operation: 'runPlanValidator', transitions: { PASS: 'CRITIQUE', SKIP_CRITIC: 'COMPLETE', RETRY: 'PLAN', ESCALATE: 'DEBUG' } },
-    CRITIQUE: { operation: 'runCritic', transitions: { PASS: 'COMPLETE', RETRY: 'PLAN', ESCALATE: 'DEBUG' } },
+    VALIDATE: { operation: 'runPlanValidator', transitions: { PASS: 'COMPLETE', RETRY: 'PLAN', ESCALATE: 'DEBUG' } },
     DEBUG: { operation: 'runDebugger', transitions: { REPAIRED: 'PLAN', NEEDS_HUMAN: 'FAILED' } },
     COMPLETE: {}, FAILED: {},
   },
@@ -49,7 +48,6 @@ export const planMachine = defineExecutorMachine({
   states: {
     PLAN: { operation: 'runTechLead', transitions: { FINISH: 'COMPLETE', ADVANCE: 'PLAN', REVALIDATE: 'VALIDATE', ESCALATE: 'PM_REVIEW', ROUTE_FEATURE: 'FEATURE_PLAN', ROUTE_MILESTONE: 'MILESTONE_PLAN', ROUTE_INTERFACE: 'INTERFACE_PLAN', ROUTE_DEBUG: 'DEBUG', HUMAN_GATE: 'HUMAN_GATE', BLOCKED: 'FAILED' } },
     VALIDATE: { operation: 'runPlanValidator', transitions: { FINISH: 'COMPLETE', ESCALATE: 'PLAN', ROUTE_DEBUG: 'DEBUG', BLOCKED: 'FAILED' } },
-    CRITIQUE: { operation: 'runCritic', transitions: { FINISH: 'COMPLETE', RETRY: 'PLAN', ROUTE_DEBUG: 'DEBUG', BLOCKED: 'FAILED' } },
     PM_REVIEW: { operation: 'runPM', transitions: { FINISH: 'COMPLETE', ESCALATE: 'PLAN', ROUTE_DEBUG: 'DEBUG', HUMAN_GATE: 'HUMAN_GATE', BLOCKED: 'FAILED' } },
     FEATURE_PLAN: { operation: 'runFeaturePlanner', transitions: { ADVANCE_MILESTONE: 'MILESTONE_PLAN', ADVANCE_INTERFACE: 'INTERFACE_PLAN', FINISH: 'COMPLETE', RETRY: 'PLAN', ROUTE_DEBUG: 'DEBUG', BLOCKED: 'FAILED' } },
     MILESTONE_PLAN: { operation: 'runMilestonePlanner', transitions: { ADVANCE_INTERFACE: 'INTERFACE_PLAN', FINISH: 'COMPLETE', RETRY: 'PLAN', ROUTE_DEBUG: 'DEBUG', BLOCKED: 'FAILED' } },

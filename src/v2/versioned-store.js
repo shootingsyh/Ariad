@@ -681,7 +681,7 @@ export class VersionedStore {
     // Check coverage (owner model 2026-12-19): every feature check
     // must be claimed by at least one live task's checkIds, and every
     // claimed checkId must exist on the task's feature. This is the
-    // deterministic gate that replaces critic rounds.
+    // deterministic gate (owner model 2026-12-19).
     const contractById0 = new Map(contracts.map(c => [c.id ?? c.nodeId, c]));
     const claimed = new Map();
     for (const t of tasks) {

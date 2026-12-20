@@ -10,7 +10,7 @@ import { AriadProjectManager } from '../src/runtime/project-manager.js';
 import { createAriadConfigService } from '../src/runtime/config-service.js';
 
 const ALL_ROLES = Object.fromEntries(
-  ['tech_lead', 'tech_lead_critic', 'pm', 'developer', 'tester', 'reviewer', 'artist', 'project_debugger']
+  ['tech_lead', 'pm', 'developer', 'tester', 'reviewer', 'artist', 'project_debugger']
     .map(role => [role, 'mycloud/qwen3.8-27b']),
 );
 

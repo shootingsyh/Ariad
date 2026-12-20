@@ -4,14 +4,14 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDefaultV2Roles } from '../src/v2/default-roles.js';
-import { criticPrompt, planPayloadFromStore } from '../src/v2/role-prompts.js';
+import { planPayloadFromStore } from '../src/v2/role-prompts.js';
 import { buildTechLeadPrompt } from '../src/v2/tech-lead-prompt.js';
 import { VersionedStore } from '../src/v2/versioned-store.js';
 
 // Plan-fidelity regression (2026-11-01, SRPG art iteration): the PM
 // accepted a draft whose presentation tasks were regression-only and
 // whose acceptance criteria diluted the approved requirements (full
-// action sets became "no placeholders"), and neither the critic nor
+// action sets became "no placeholders"), and neither the reviewers nor
 // the PM could have caught it from what the system showed them:
 //  - the DB-first validator PASS payload was a stub {source, version,
 //    taskCount}, so neither reviewer ever saw a task spec (fixed at the
@@ -88,26 +88,6 @@ test('PM plan-review prompt carries the fidelity standard', () => {
   assert.match(prompt, /expression or scar variant/);
   assert.match(prompt, /EXISTING TASK SWEEP/);
   assert.match(prompt, /SWEEP ACCOUNTING/);
-});
-
-test('batch critic prompt carries the fidelity review', () => {
-  const artifactRoot = mkdtempSync(join(tmpdir(), 'ariad-critic-fidelity-'));
-  const flow = 'planner:P:batch-9-9';
-  const criticTask = {
-    id: 'planner:batch-9-9:critic-1', projectId: 'P', taskKind: 'PLANNING', stage: 'tech_lead_critic',
-    flowId: flow, input: { planningBatchId: 'batch-9-9', purpose: 'PLANNER_CRITIC', round: 1 },
-    dependsOn: ['planner:batch-9-9:validate-1'], history: [],
-  };
-  const validate = {
-    id: 'planner:batch-9-9:validate-1', projectId: 'P', flowId: flow,
-    history: [{ type: 'ROLE_RESULT', role: 'plan_validator', outcome: 'PASS', result: { plan: { source: 'db-draft', version: 1, taskCount: 0, tasks: [], contracts: [] } } }],
-  };
-  const store = { listPlanningRequests: () => [], listTasks: () => [validate, criticTask], listAllTasks: () => [validate, criticTask], listTasksByStates: () => [validate, criticTask], listTasksByFlow: () => [validate, criticTask], listTasksByScope: () => [validate, criticTask]};
-  const prompt = criticPrompt({ store, project: { id: 'P', spec: 'spec' }, task: criticTask, artifactRoot });
-  assert.match(prompt, /FIDELITY TO THE APPROVED REQUIREMENTS/);
-  assert.match(prompt, /covered only in part is not covered/);
-  assert.match(prompt, /gap-analysis disposition/);
-  assert.match(prompt, /Granularity is part of fidelity/);
 });
 
 test('tech lead prompt requires an auditable gap disposition and acceptance fidelity', () => {

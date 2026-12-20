@@ -21,7 +21,7 @@ export const WIZARD_KEY_PROVIDERS = Object.freeze([
   { id: 'meta', label: 'Meta', hint: 'Muse Spark API' },
 ]);
 
-export const PLANNING_ROLES = Object.freeze(['tech_lead', 'tech_lead_critic', 'pm', 'project_debugger']);
+export const PLANNING_ROLES = Object.freeze(['tech_lead', 'pm', 'project_debugger']);
 export const EXECUTION_ROLES = Object.freeze(['developer', 'tester', 'reviewer', 'artist']);
 
 const LOCAL_DEFAULT_CONTEXT = { contextWindow: 32768, maxTokens: 8192 };

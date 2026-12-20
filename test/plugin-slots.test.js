@@ -37,7 +37,7 @@ function fakeBinaryDir(name) {
 }
 
 const FULL_MODELS = {
-  tech_lead: 'openai/gpt-x', tech_lead_critic: 'openai/gpt-x', pm: 'openai/gpt-x',
+  tech_lead: 'openai/gpt-x', pm: 'openai/gpt-x',
   developer: 'openai/gpt-x', tester: 'openai/gpt-x', reviewer: 'openai/gpt-x',
   artist: 'openai/gpt-x', project_debugger: 'openai/gpt-x',
 };

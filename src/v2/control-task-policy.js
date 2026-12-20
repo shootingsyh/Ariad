@@ -27,7 +27,7 @@ export function isDeliveryKind(kind) {
 
 const VALID = new Set(Object.values(TASK_KINDS));
 const ADHOC_ISSUERS = new Set(['operator', 'user', 'pm']);
-const CONTROL_ROLES = new Set(['tech_lead','tech_lead_critic','plan_validator','pm','project_debugger']);
+const CONTROL_ROLES = new Set(['tech_lead','plan_validator','pm','project_debugger']);
 export function controlTaskPolicyFailure(task) {
   const kind = task?.taskKind;
   if (!VALID.has(kind)) return 'UNKNOWN_TASK_KIND';
@@ -38,7 +38,7 @@ export function controlTaskPolicyFailure(task) {
   }
   if (kind === TASK_KINDS.NODE_PLANNING || kind === TASK_KINDS.GLOBAL_REVIEW) {
     if (!task.parentTaskId || !String(task.flowId ?? '').startsWith('workflow:')) return 'WORKFLOW_CHILD_REQUIRES_PARENT';
-    const allowed = ['tech_lead', 'plan_validator', 'tech_lead_critic', 'project_debugger'];
+    const allowed = ['tech_lead', 'plan_validator', 'project_debugger'];
     if (!allowed.includes(task.stage)) return 'WORKFLOW_CHILD_INVALID_STAGE';
     return null;
   }

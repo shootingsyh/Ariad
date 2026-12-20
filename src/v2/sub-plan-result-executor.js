@@ -34,8 +34,7 @@ export function subPlanResultTransition(task, result) {
       && !(task.taskKind === 'GLOBAL_REVIEW' && task.stage === 'tech_lead' && retries > 0)) {
       throw new Error('WORKFLOW_STAGE_MISMATCH');
     }
-    const allowed = task.stage === 'tech_lead' ? ['PLANNED', 'REPLANNED']
-      : task.stage === 'tech_lead_critic' ? ['CLEAN', 'MINOR_ONLY'] : ['PASS'];
+    const allowed = task.stage === 'tech_lead' ? ['PLANNED', 'REPLANNED'] : ['PASS'];
     if (!allowed.includes(result.outcome)) {
       signal = retries < 2 ? 'RETRY' : 'ESCALATE';
       patch.input = {
@@ -45,8 +44,6 @@ export function subPlanResultTransition(task, result) {
       if (signal === 'ESCALATE') {
         transitionHistory = { type: 'WORKFLOW_DEBUGGER_ROUTED', attempts: retries, at: new Date().toISOString() };
       }
-    } else if (task.stage === 'plan_validator' && !stages.includes('tech_lead_critic')) {
-      signal = 'SKIP_CRITIC';
     } else if (task.stage === 'tech_lead' && task.taskKind === 'GLOBAL_REVIEW') {
       // Global review begins at validator; TL is only a repair stage.
       signal = 'PASS';

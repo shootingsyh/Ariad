@@ -10,7 +10,7 @@ import { runAriadRuntimeCli } from '../src/runtime/cli.js';
 
 test('standalone dashboard serves migrated UI and live planner hierarchy without OpenClaw', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ariad-dashboard-'));
-  const models = Object.fromEntries(['artist','developer','tester','reviewer','project_debugger','tech_lead','tech_lead_critic','pm'].map(role => [role, 'llamacpp/local-test']));
+  const models = Object.fromEntries(['artist','developer','tester','reviewer','project_debugger','tech_lead','pm'].map(role => [role, 'llamacpp/local-test']));
   const manager = new AriadProjectManager({ projectsRoot: root });
   const project = manager.create('demo', { goal: 'dashboard smoke', roleModels: models });
   const logicalDir = path.join(project.workspace,'.ariad','artifacts','planner','logical');

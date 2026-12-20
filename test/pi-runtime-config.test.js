@@ -155,7 +155,7 @@ test('planning roles get minimal tool tiers and bash stays confined to the works
   const tl = piToolsForTask({ role: 'tech_lead', taskKind: 'PLANNING_TASK' });
   assert.equal(tl.includes('write'), true, 'tech lead authors artifact files');
   assert.equal(tl.includes('bash'), false, 'planning never runs a shell');
-  for (const role of ['tech_lead_critic', 'plan_validator', 'project_debugger', 'interface_seal']) {
+  for (const role of ['plan_validator', 'project_debugger', 'interface_seal']) {
     const tools = piToolsForTask({ role, taskKind: 'PLANNING_TASK' });
     for (const forbidden of ['bash', 'edit', 'write']) assert.equal(tools.includes(forbidden), false, `${role} must not have ${forbidden}`);
     assert.equal(tools.includes('ariad_role_result'), true);
@@ -199,8 +199,8 @@ test('tech lead planner artifacts are patch-only at runtime; creation stays open
     assert.equal(deliveryToolPolicy('developer', 'edit', { ...ws, input: { path: milestone } }), null, 'the guard is tech-lead specific');
     const tl = piToolsForTask({ role: 'tech_lead', taskKind: 'PLANNING_TASK' });
     assert.equal(tl.includes('ariad_planner_patch'), true, 'tech lead declares the planner patch tool');
-    const critic = piToolsForTask({ role: 'tech_lead_critic', taskKind: 'PLANNING_TASK' });
-    assert.equal(critic.includes('ariad_planner_patch'), false, 'read-tier planning roles do not get the patch tool');
+    const validator = piToolsForTask({ role: 'plan_validator', taskKind: 'PLANNING_TASK' });
+    assert.equal(validator.includes('ariad_planner_patch'), false, 'read-tier planning roles do not get the patch tool');
   } finally {
     fs.rmSync(workspace, { recursive: true, force: true });
   }

@@ -85,7 +85,6 @@ const ROLE_RESULT_OUTCOMES = Object.freeze({
     'UNKNOWN_PROJECT_CAUSE',
   ],
   tech_lead: ['PLANNED', 'REPLANNED'],
-  tech_lead_critic: ['CLEAN', 'MINOR_ONLY', 'ISSUES'],
   pm: ['PLAN_ACCEPTED', 'PLAN_REVISION_REQUIRED', 'PRODUCT_DECISION', 'NEEDS_HUMAN'],
   memory_curator: ['PASS', 'NOT_PASS'],
 });

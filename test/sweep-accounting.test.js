@@ -4,7 +4,7 @@ import {
   authorshipResultsForBatch,
   derivedSweepAccounting,
 } from '../src/v2/sweep-accounting.js';
-import { plannerPrompt, criticPrompt, SWEEP_ACCOUNTING_MANDATE } from '../src/v2/role-prompts.js';
+import { plannerPrompt, SWEEP_ACCOUNTING_MANDATE } from '../src/v2/role-prompts.js';
 
 const BASE = ['T-battle', 'T-combat', 'I-root'];
 
@@ -73,13 +73,13 @@ test('authorshipResultsForBatch: a gate repair on the validate task counts as th
 
 test('authorshipResultsForBatch: no self-append for non-validate callers', () => {
   const store = { listAllTasks: () => [] };
-  const criticTask = {
-    id: 'planner:b:critic-1',
+  const pmReviewTask = {
+    id: 'planner:b:pm-review',
     projectId: 'p',
-    input: { planningBatchId: 'b', purpose: 'PLANNER_CRITIC' },
+    input: { planningBatchId: 'b', purpose: 'PLANNER_PM_REVIEW' },
     history: [{ type: 'ROLE_RESULT', role: 'tech_lead', result: {} }],
   };
-  assert.deepEqual(authorshipResultsForBatch(store, criticTask), []);
+  assert.deepEqual(authorshipResultsForBatch(store, pmReviewTask), []);
 });
 
 const storeOf = (tasks, requests = []) => ({
@@ -132,32 +132,4 @@ test('plannerPrompt PLANNER_DECOMPOSE: shared derived sweep note, humanDecisions
   // states the precedence order.
   assert.match(prompt, /DECISION CHECK/);
   assert.match(prompt, /AUTHORITY AND PRECEDENCE/);
-});
-
-test('criticPrompt: payload carries the derived sweep accounting and plan diff from the validation result', () => {
-  const derived = { derived: true, entries: [{ taskId: 'T-battle', disposition: 'revised', reason: 'fields changed: title' }] };
-  const diff = {
-    draftVersion: 8, baseVersion: 7, diffHash: 'deadbeef',
-    tasks: { added: [], removed: [], changed: ['T-battle'] },
-    contracts: { added: [], removed: [], changed: [] },
-    detail: { tasks: { 'T-battle': { title: { from: 'a', to: 'b' } } }, contracts: {} },
-  };
-  const tasks = [
-    { id: 'planner:b:decompose', projectId: 'P', flowId: 'f', input: { planningBatchId: 'b', purpose: 'PLANNER_DECOMPOSE' }, history: [{ type: 'ROLE_RESULT', role: 'tech_lead', outcome: 'PLANNED', summary: 'did the work', result: { draftVersion: 8 } }] },
-    { id: 'planner:b:repair-1', projectId: 'P', flowId: 'f', input: { planningBatchId: 'b', purpose: 'PLANNER_REPAIR', round: 1 }, history: [{ type: 'ROLE_RESULT', role: 'tech_lead', outcome: 'PLANNED', summary: 'repaired', result: { draftVersion: 8 } }] },
-    { id: 'planner:b:validate', projectId: 'P', flowId: 'f', input: { planningBatchId: 'b', purpose: 'PLANNER_VALIDATE' }, history: [{ type: 'ROLE_RESULT', role: 'plan_validator', outcome: 'PASS', result: { valid: true, plan: { tasks: [], sweepAccounting: derived, diff } } }] },
-  ];
-  const prompt = criticPrompt({
-    store: storeOf(tasks, [{ batchId: 'b', request: { purpose: 'PM_PLAN_REVISION' } }]),
-    project: { id: 'P', spec: null },
-    artifactRoot: '/tmp',
-    task: { id: 'planner:b:critic-2', projectId: 'P', flowId: 'f', dependsOn: ['planner:b:validate'], input: { planningBatchId: 'b', purpose: 'PLANNER_CRITIC', round: 2 } },
-  });
-  assert.match(prompt, /"sweepAccounting": \{/);
-  assert.match(prompt, /"derived": true/);
-  assert.match(prompt, /"planDiff": \{/);
-  assert.match(prompt, /"diffHash": "deadbeef"/);
-  assert.match(prompt, /"stage": "repair-1"/);
-  assert.doesNotMatch(prompt, /sweepAccountingEntries/);
-  assert.match(prompt, /PLAN DIFF AND SWEEP ACCOUNTING/);
 });

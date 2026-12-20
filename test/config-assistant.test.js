@@ -8,7 +8,7 @@ import {
 } from '../src/runtime/config-assistant.js';
 
 const ALL_REFS = Object.fromEntries(
-  ['tech_lead', 'tech_lead_critic', 'pm', 'developer', 'tester', 'reviewer', 'artist', 'project_debugger']
+  ['tech_lead', 'pm', 'developer', 'tester', 'reviewer', 'artist', 'project_debugger']
     .map(role => [role, 'mycloud/qwen3.8-27b']),
 );
 
@@ -34,8 +34,8 @@ function fakeService(overrides = {}) {
     configuredProviders: () => [{ id: 'mycloud', source: 'pi-auth' }],
     listProviderModels: async () => [{ id: 'qwen3.8-27b', cost: { input: 0, output: 0 } }],
     validateRoleModels: async roleModels => ({
-      complete: Object.keys(roleModels).length === 8,
-      completenessError: Object.keys(roleModels).length === 8 ? null : 'missing roles',
+      complete: Object.keys(roleModels).length === 7,
+      completenessError: Object.keys(roleModels).length === 7 ? null : 'missing roles',
       roles: Object.fromEntries(Object.entries(roleModels).map(([role, ref]) => [role, {
         ref, ok: !String(ref).includes('bogus'), reason: 'MODEL_NOT_FOUND',
         provider: String(ref).split('/')[0], cost: { input: 0, output: 0 },

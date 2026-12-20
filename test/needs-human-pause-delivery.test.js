@@ -18,7 +18,7 @@ import { ResourcePool } from '../src/v2/resource-pool.js';
 // (SRPG 2026-11-23/24 deadlock).
 function makeScheduler(store) {
   const roles = new RoleRegistry();
-  for (const stage of ['developer', 'tech_lead', 'tech_lead_critic', 'plan_validator', 'pm']) {
+  for (const stage of ['developer', 'tech_lead', 'plan_validator', 'pm']) {
     roles.register(stage, { prepare: () => ({ provider: 'fake' }), transition: () => ({ state: 'DONE' }) });
   }
   const providers = new ProviderRegistry();

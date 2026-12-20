@@ -283,7 +283,7 @@ test('workspace ignore coverage merges canonical lines without clobbering or dup
 test('manager.create gives a new project an ignore folder and default gitignore coverage', () => {
   const root = mkdtempSync(join(tmpdir(), 'ariad-create-'));
   const manager = new AriadProjectManager({ projectsRoot: join(root, 'projects') });
-  const roleModels = Object.fromEntries(['pm', 'tech_lead', 'tech_lead_critic', 'developer', 'tester', 'reviewer', 'project_debugger', 'artist'].map(r => [r, 'x/y']));
+  const roleModels = Object.fromEntries(['pm', 'tech_lead', 'developer', 'tester', 'reviewer', 'project_debugger', 'artist'].map(r => [r, 'x/y']));
   const created = manager.create('demo-new', { goal: 'g', roleModels });
   assert.ok(existsSync(join(created.workspace, 'ignore')));
   const rootIgnore = readFileSync(join(created.workspace, '.gitignore'), 'utf8');

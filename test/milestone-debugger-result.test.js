@@ -102,7 +102,6 @@ test('debugger diagnosis returns blocked planning tasks to their home stage', ()
     ['PLANNER_DECOMPOSE', 'tech_lead'],
     ['PLANNER_REPAIR', 'tech_lead'],
     ['PLANNER_VALIDATE', 'plan_validator'],
-    ['PLANNER_CRITIC', 'tech_lead_critic'],
     ['PLANNER_PM_REVIEW', 'pm'],
   ];
   for (const [purpose, stage] of cases) {

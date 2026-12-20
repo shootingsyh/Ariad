@@ -254,7 +254,7 @@ test('art_reviewer model binding is cloud-pinned and required only when the pipe
   assert.ok(requiredModelRoles({ artPipelineEnabled: true }).includes('art_reviewer'));
   const base = {
     artist: 'meta/a', developer: 'meta/d', tester: 'meta/t', reviewer: 'meta/r',
-    project_debugger: 'meta/pd', tech_lead: 'meta/tl', tech_lead_critic: 'meta/c', pm: 'meta/pm',
+    project_debugger: 'meta/pd', tech_lead: 'meta/tl', pm: 'meta/pm',
   };
   assert.throws(
     () => requireCompleteRoleModels(base, { roles: requiredModelRoles({ artPipelineEnabled: true }) }),

@@ -110,10 +110,10 @@ export function pmRevisionRoundsSinceAcceptance(store, projectId) {
   }).length;
 }
 
-import { pmEscalationHasQuestions, taskHasArtistFlow, flowTasks, latestRoleResult, predecessorResults, failureCount, roleSealFailureCount, strategyEpoch, planningSkipIds, planningPhaseSkipIds, planningBatchRequests, isTakeoverPlanningTask, iterationRequest, debugHoldPending } from './planning-helpers.js';
+import { pmEscalationHasQuestions, taskHasArtistFlow, flowTasks, latestRoleResult, predecessorResults, failureCount, roleSealFailureCount, strategyEpoch, planningBatchRequests, isTakeoverPlanningTask, iterationRequest, debugHoldPending } from './planning-helpers.js';
 import { authorshipResultsForBatch } from './sweep-accounting.js';
 import { evaluateIssueAssignment } from './issue-assignment.js';
-import { ARTIST_PROMPT, CODE_NAVIGATION_PROMPT, DEVELOPER_REUSE_PROMPT, REVIEWER_FRESH_EVIDENCE_PROMPT, deliveryRoleSuffix, plannerPrompt, criticPrompt, planPayloadFromStore } from './role-prompts.js';
+import { ARTIST_PROMPT, CODE_NAVIGATION_PROMPT, DEVELOPER_REUSE_PROMPT, REVIEWER_FRESH_EVIDENCE_PROMPT, deliveryRoleSuffix, plannerPrompt, planPayloadFromStore } from './role-prompts.js';
 export function createDefaultV2Roles({
   store,
   providerId = 'pi-agent-session',
@@ -339,75 +339,6 @@ export function createDefaultV2Roles({
             at: new Date().toISOString(),
           },
         };
-    },
-    tech_lead_critic: ({ task, result }) => {
-        if (result.outcome === 'CLEAN' || result.outcome === 'MINOR_ONLY') {
-          return {
-            state: 'DONE',
-            skipTaskIds: [...planningSkipIds(task, task.input?.round), ...planningPhaseSkipIds(task)],
-          };
-        }
-        // Graded findings (owner brief, 2026-12-03): the critic grades
-        // every issue blocking or advisory. An ISSUES verdict whose
-        // issues are ALL advisory opens no repair rounds - the findings
-        // are recorded here and ride along to the PM review, and the
-        // Tech Lead may decline them there. Ungraded or blocking issues
-        // keep the repair loop, exactly as before.
-        const gradedIssues = Array.isArray(result.result?.issues) ? result.result.issues : [];
-        if (gradedIssues.length > 0 && gradedIssues.every(issue => issue?.severity === 'advisory')) {
-          return {
-            state: 'DONE',
-            skipTaskIds: [...planningSkipIds(task, task.input?.round), ...planningPhaseSkipIds(task)],
-            transitionHistory: {
-              type: 'CRITIC_ADVISORY_ONLY',
-              role: 'tech_lead_critic',
-              summary: result.summary ?? result.result?.summary ?? 'Critic findings are all advisory: recorded, no repair rounds opened.',
-              issues: gradedIssues,
-              at: new Date().toISOString(),
-            },
-          };
-        }
-        // Triage-only batches (issue disposition, no plan authorship): the
-        // critic is advisory. Its findings are recorded on the task, but
-        // they never open repair rounds - a triage batch must not turn into
-        // plan-wide surgery. Strict validation and PM review still gate it.
-        const batchRequests = typeof store?.listPlanningRequests === 'function'
-          ? planningBatchRequests(store, task)
-          : [];
-        if (batchRequests.length > 0
-          && batchRequests.every(item => item.request?.purpose === 'TRIAGE_AND_ASSIGN_ISSUE')) {
-          return {
-            state: 'DONE',
-            skipTaskIds: planningSkipIds(task, task.input?.round),
-            transitionHistory: {
-              type: 'CRITIC_ADVISORY_ONLY',
-              role: 'tech_lead_critic',
-              summary: result.summary ?? result.result?.summary ?? 'Critic findings recorded as advisory for a triage-only batch.',
-              issues: result.result?.issues ?? [],
-              at: new Date().toISOString(),
-            },
-          };
-        }
-        // Owner-conflict escalation (owner brief, 2026-12-03): on an
-        // owner-directed batch (LOCAL_REPLAN), a third-round critic
-        // verdict that still carries blocking issues stops the loop
-        // instead of opening another repair round. The conflict goes
-        // to the PM review - and, if the draft came back empty, to the
-        // human gate - rather than being repaired away in silence.
-        if (task.input?.round === 3 && batchRequests.some(item => item.request?.purpose === 'LOCAL_REPLAN')) {
-          return {
-            state: 'DONE',
-            skipTaskIds: planningSkipIds(task, 3),
-            transitionHistory: {
-              type: 'CRITIC_OWNER_CONFLICT_ESCALATION',
-              role: 'tech_lead_critic',
-              summary: 'Critic rounds exhausted on an owner-directed batch with blocking issues unresolved: the repair loop stops here and the conflict escalates to PM review instead of another repair round.',
-              issues: result.result?.issues ?? [],
-              at: new Date().toISOString(),
-            },
-          };
-        }
-        return { state: 'DONE' };
     },
     plan_validator: ({ task, result }) => {
         if (task.input?.purpose === 'PLANNER_FINAL_VALIDATE' && result.outcome !== 'PASS') {
@@ -682,7 +613,7 @@ export function createDefaultV2Roles({
               // is a legitimate answer. A batch carrying the owner's
               // own LOCAL_REPLAN instruction is different - twice (SRPG
               // draft v540/v543) such a batch's draft was repaired back
-              // to prod-identical inside the critic loop and closed
+              // to prod-identical inside the planning loop and closed
               // EMPTY_DIFF, and the owner's instruction vanished
               // without any human ever seeing the conflict. Here a
               // human decision CAN substitute: the owner authored the
@@ -822,7 +753,6 @@ export function createDefaultV2Roles({
   const PLAN_SIGNALS = {
     PLAN: { 'DONE:': 'FINISH', 'READY:tech_lead': 'ADVANCE', 'READY:plan_validator': 'REVALIDATE', 'READY:pm': 'ESCALATE', 'READY:project_debugger': 'ROUTE_DEBUG', 'NEEDS_HUMAN:': 'BLOCKED' },
     VALIDATE: { 'DONE:': 'FINISH', 'READY:tech_lead': 'ESCALATE', 'READY:project_debugger': 'ROUTE_DEBUG', 'NEEDS_HUMAN:': 'BLOCKED' },
-    CRITIQUE: { 'DONE:': 'FINISH', 'READY:tech_lead': 'RETRY', 'READY:project_debugger': 'ROUTE_DEBUG', 'NEEDS_HUMAN:': 'BLOCKED' },
     PM_REVIEW: { 'DONE:': 'FINISH', 'READY:tech_lead': 'ESCALATE', 'READY:project_debugger': 'ROUTE_DEBUG', 'NEEDS_HUMAN:': 'BLOCKED' },
     FEATURE_PLAN: { 'READY:milestone_planner': 'ADVANCE_MILESTONE', 'READY:interface_architect': 'ADVANCE_INTERFACE', 'READY:tech_lead': 'RETRY', 'READY:project_debugger': 'ROUTE_DEBUG', 'DONE:': 'FINISH', 'NEEDS_HUMAN:': 'BLOCKED' },
     MILESTONE_PLAN: { 'READY:interface_architect': 'ADVANCE_INTERFACE', 'READY:tech_lead': 'RETRY', 'READY:project_debugger': 'ROUTE_DEBUG', 'DONE:': 'FINISH', 'NEEDS_HUMAN:': 'BLOCKED' },
@@ -1017,8 +947,8 @@ export function createDefaultV2Roles({
   // contracts are structurally valid and every contract this draft adds
   // or changes already carries its feature document and index entry.
   // Task-tree problems are expected at this point - pass 3 owns the task
-  // tree - and are reported as deferred advisories for the critic, not
-  // failures. The full validation still runs on the finished plan.
+  // tree - and are reported as deferred advisories, not failures.
+  // The full validation still runs on the finished plan.
   const validateFeaturePhase = ({ task, validatorProject }) => {
     const phase = task.input?.phase === 'nonfunctional' ? 'nonfunctional' : 'functional';
     const fail = (error, errorCode) => ({
@@ -1287,7 +1217,7 @@ export function createDefaultV2Roles({
           'The artifact write-path guard rejected a planning result and two tech-lead retries did not fix it.',
           'Gate failure:', JSON.stringify(task.input.previousGateFailure, null, 2),
           'Treat the named artifacts as the prime suspect: re-read and re-parse them yourself before judging plan semantics - a semantics-only check misses defects like malformed JSON.',
-          'If a bounded artifact repair is viable, return RETRY_WITH_GUIDANCE with guidance naming the exact file and fix. Otherwise submit a structured diagnosis; never override validator or critic.',
+          'If a bounded artifact repair is viable, return RETRY_WITH_GUIDANCE with guidance naming the exact file and fix. Otherwise submit a structured diagnosis; never override the validator.',
         ].join('\n') : [
           "You are Ariad's unified Project Debugger.",
           'A delivery task has been escalated to you after repeated failures or a review rejection. Diagnose the root cause across BOTH project/task causes and execution/runtime/model causes.',
@@ -1564,11 +1494,6 @@ export function createDefaultV2Roles({
       transition: ({ task, result }) => planResultTransition(task, result) ?? techLeadDeliveryTransition(task, result),
     },
 
-    tech_lead_critic: {
-      prepare: ({ project, task }) => prepareLlm(task, criticPrompt({ store, project, task, artifactRoot, artPipelineEnabled })),
-      transition: ({ task, result }) => planResultTransition(task, result),
-    },
-
     plan_validator: {
       prepare: ({ task }) => ({
         provider: codeProviderId,
@@ -1672,8 +1597,8 @@ export function createDefaultV2Roles({
               // must not fail a valid draft (SRPG, 2026-10-31).
               // The PASS result carries only a stub (owner design,
               // 2026-11-22): the plan lives in the versioned store,
-              // and the critic / PM payload builders load the full
-              // draft from the store by version at dispatch time
+              // and the PM payload builder loads the full draft
+              // from the store by version at dispatch time
               // (planPayloadFromStore) - reviewers judge the diff
               // and read the complete draft text from the workspace
               // file it names when they need it; no validator task
@@ -1801,18 +1726,17 @@ export function createDefaultV2Roles({
         } catch {
           priorReview = null;
         }
-        // Review trail (owner brief, 2026-12-03): the PM must see what
-        // the batch went through, not only the final draft - each
-        // critic round's verdict and graded issues, each repair round's
-        // summary, and any owner instruction (LOCAL_REPLAN) the batch
-        // carries, so a draft that was repaired away from the owner's
-        // instruction is visible as exactly that.
+        // Review trail: the PM must see what the batch went through,
+        // not only the final draft - each repair round's summary and
+        // any owner instruction (LOCAL_REPLAN) the batch carries, so
+        // a draft that was repaired away from the owner's instruction
+        // is visible as exactly that.
         let reviewTrail = [];
         let ownerInstructions = [];
         try {
           const stageOf = (sibling) => String(sibling.id ?? '').split(':').pop();
           reviewTrail = flowTasks(store, task)
-            .filter(sibling => /^(critic|repair)-\d+$/.test(stageOf(sibling)) || /^critic-(functional|nonfunctional)$/.test(stageOf(sibling)))
+            .filter(sibling => /^repair-\d+$/.test(stageOf(sibling)))
             .sort((a, b) => String(a.id).localeCompare(String(b.id)))
             .map(sibling => {
               const entry = latestRoleResult(sibling);
@@ -1855,7 +1779,7 @@ export function createDefaultV2Roles({
           'Every important feature and every milestone must have at least one representative end-to-end user scenario: enter through a real supported product entry point, follow the required user-visible steps without shortcuts, exercise the relevant child capabilities together, and reach the intended user-visible outcome.',
           'Do not accept fake E2E that jumps over required workflow state by calling internals directly, injecting final state/data, opening a late screen directly, starting at a final game level, or otherwise bypassing steps an actual user must perform. Focused unit/integration tests may supplement E2E but cannot replace it.',
           'The project/root plan must culminate in a product-level end-to-end journey that demonstrates the intended user can start from a realistic initial state and obtain the product\'s promised value. Require setup/onboarding/persistence/recovery or other lifecycle steps only when they are truly part of that product experience; do not invent unrelated commercial requirements.',
-          'PLAN FIDELITY - JUDGE THE DRAFT ITSELF, NOT SUMMARIES OF IT: the payload planDiff carries every task and contract this draft adds, removes, or changes, with field-level from/to. Trace every requirement in the approved requirements document - above all every addition or change in its delta - to the task or tasks that carry it in that diff, and judge each carrying task by the text of its own acceptanceCriteria. The full draft text, including unchanged tasks, is in the file named by payload plan.planFile: read it when a requirement is carried by an unchanged task, or when you need the full context of a changed task beyond the diff values. Return PLAN_REVISION_REQUIRED when you find any of these: (a) a requirement is carried only by verification or regression wording (reuse the existing implementation, verify, repair only what verification finds) while the document presents it as something this version adds, changes, or completes, and the plan names no concrete existing evidence that the current implementation already satisfies it exactly as written - work the document calls for must be produced by a production task, not presumed already present; (b) acceptance criteria dilute an enumerated requirement into generic language (for example: no placeholders remain, assets are consistent) that would pass without the enumerated specifics existing - every enumerated item in the document (each named action, variant, deliverable, or member of a list) must appear in the acceptance criteria of some task, complete and not sampled; a list covered only in part is not covered; (c) a visual or media requirement is carried by tasks lacking the markings the quality flow relies on - media production needs art.required with named deliverables and the artist stage, and visual delivery needs ux.required so the rendered-evidence review actually runs; (d) the plan treats existing assets or implementation as satisfying a requirement on the basis of names, counts, or file presence alone, without evidence at the granularity the requirement enumerates. When you return PLAN_REVISION_REQUIRED for any of these, quote the requirement and name the missing or diluted item in result.guidance so the Tech Lead can repair it without guessing. Validator PASS and critic CLEAN establish structure only; they are not evidence of fidelity, and accepting on their summaries alone is a review failure. ACCOUNTING - YOUR RESULT MUST CARRY THE TRACE ITSELF: in result.reason (and in result.guidance when you revise), list every enumerated item you traced, one line per item at clause granularity, naming the carrying task and your verdict. A document section is a list of clauses, not a headline: an item buried in the middle of a dense paragraph (an expression or scar variant set inside a presentation paragraph, one named effect inside an effects list) counts exactly as much as a headline item, and the sections the delta touches are in scope, not only the lines of the delta itself. An acceptance whose reason does not enumerate the traced items is an incomplete review: if you cannot account for an item, return PLAN_REVISION_REQUIRED for it instead of accepting.',
+          'PLAN FIDELITY - JUDGE THE DRAFT ITSELF, NOT SUMMARIES OF IT: the payload planDiff carries every task and contract this draft adds, removes, or changes, with field-level from/to. Trace every requirement in the approved requirements document - above all every addition or change in its delta - to the task or tasks that carry it in that diff, and judge each carrying task by the text of its own acceptanceCriteria. The full draft text, including unchanged tasks, is in the file named by payload plan.planFile: read it when a requirement is carried by an unchanged task, or when you need the full context of a changed task beyond the diff values. Return PLAN_REVISION_REQUIRED when you find any of these: (a) a requirement is carried only by verification or regression wording (reuse the existing implementation, verify, repair only what verification finds) while the document presents it as something this version adds, changes, or completes, and the plan names no concrete existing evidence that the current implementation already satisfies it exactly as written - work the document calls for must be produced by a production task, not presumed already present; (b) acceptance criteria dilute an enumerated requirement into generic language (for example: no placeholders remain, assets are consistent) that would pass without the enumerated specifics existing - every enumerated item in the document (each named action, variant, deliverable, or member of a list) must appear in the acceptance criteria of some task, complete and not sampled; a list covered only in part is not covered; (c) a visual or media requirement is carried by tasks lacking the markings the quality flow relies on - media production needs art.required with named deliverables and the artist stage, and visual delivery needs ux.required so the rendered-evidence review actually runs; (d) the plan treats existing assets or implementation as satisfying a requirement on the basis of names, counts, or file presence alone, without evidence at the granularity the requirement enumerates. When you return PLAN_REVISION_REQUIRED for any of these, quote the requirement and name the missing or diluted item in result.guidance so the Tech Lead can repair it without guessing. Validator PASS establishes structure only; it is not evidence of fidelity, and accepting on their summaries alone is a review failure. ACCOUNTING - YOUR RESULT MUST CARRY THE TRACE ITSELF: in result.reason (and in result.guidance when you revise), list every enumerated item you traced, one line per item at clause granularity, naming the carrying task and your verdict. A document section is a list of clauses, not a headline: an item buried in the middle of a dense paragraph (an expression or scar variant set inside a presentation paragraph, one named effect inside an effects list) counts exactly as much as a headline item, and the sections the delta touches are in scope, not only the lines of the delta itself. An acceptance whose reason does not enumerate the traced items is an incomplete review: if you cannot account for an item, return PLAN_REVISION_REQUIRED for it instead of accepting.',
           'EXISTING TASK SWEEP - WHEN THIS PLAN EMBODIES NEW OR CHANGED REQUIREMENTS, THE SWEEP IS PART OF FIDELITY: the Tech Lead must have swept the full pre-existing task list against the new requirements, not only authored new tasks. Verify from the payload planDiff and the derived SWEEP ACCOUNTING in the payload (the full draft text is at plan.planFile when you need the own text of an unchanged task) that every pre-existing task whose intent, acceptanceCriteria, or testStrategy conflicts with, duplicates, or is superseded by the new requirements was revised to the new requirements in this draft, retired, merged, or explicitly re-scoped - and that no new-requirement task is gated behind a stale task whose own acceptance criteria embody the superseded requirement, so new work never waits for the old construction to be completed and accepted first. A draft that adds new tasks while a contradictory pre-existing task stands unrevised is PLAN_REVISION_REQUIRED: name the stale task and its conflicting text in result.guidance. A task the promotion rules protect because it already started may stand only when the plan flags it explicitly with a proposed disposition.',
           'TASK TARGETS - DELIVERY TASKS CHANGE PROJECT FILES ONLY: return PLAN_REVISION_REQUIRED for any task whose deliverable requires a delivery role to modify Ariad-held data - the spec tree, a stored test plan, task records, anything persisted in the project state database. Corrections to such data are the Tech Lead own work, done through ariad_tree_patch in the same batch and carried in the spec of the task that will produce the plan; a plan that delegates one to a delivery task has misassigned it, however small the correction looks.',
           'PLAN DIFF - YOU APPROVE THE DIFF, NOT A SUMMARY OF IT: the payload planDiff is the system-computed diff of the draft against the production version (tasks and contracts added, removed, and changed, with field-level from/to detail and a diffHash), and sweepAccounting is derived from that diff - every pre-existing task is accounted for by construction (retired / revised with the changed fields named / non-conflicting), so it cannot be missing or partial. Judge the diff against this batch\'s stated purpose: if the batch was opened to change something and the diff does not contain that change, return PLAN_REVISION_REQUIRED and name the missing change; if the diff drops or empties a field of an existing task (acceptanceCriteria, testStrategy, dependsOn) that the batch purpose does not call for, return PLAN_REVISION_REQUIRED and name the task and the field. For PLAN_ACCEPTED, echo planDiff.diffHash verbatim as result.approvedDiffHash: promotion re-computes the hash and refuses to land any other diff.',
@@ -1868,9 +1792,9 @@ export function createDefaultV2Roles({
               : null,
           'HUMAN DECISIONS ARE AUTHORITATIVE: the payload humanDecision field carries the human\'s answer to a parked review (a debug hold or another human gate), when one exists. Follow it exactly. If it asks for any change or correction to the plan, return PLAN_REVISION_REQUIRED and carry the requested changes verbatim in result.guidance - never re-accept the unchanged plan over a correction. Accept the plan only when the decision unconditionally approves or releases it, or when no decision is present and the plan merits acceptance on its own.',
           'INHERITED CONTEXT: the payload carries priorReview (the previous review round\'s verdict and guidance) and humanDecisions (every human decision recorded on this project\'s tasks). You review in a fresh session by design: judge the CURRENT draft in the payload, not any earlier draft. Treat priorReview strictly as a checklist to verify against the current draft text - an objection whose demanded text is present in the current draft is resolved; never re-demand it. Human decisions are authoritative instructions whenever they were given, not only the decision attached to this task.',
-          'REVIEW TRAIL AND OWNER INSTRUCTIONS: the payload reviewTrail lists each critic round\'s verdict and graded issues and each repair round\'s summary for this batch, and ownerInstructions quotes any owner instruction (LOCAL_REPLAN) the batch carries. Judge the final diff against both. An owner instruction outranks critic opinion: if the diff drops, reverses, or hollows out an element an owner instruction demanded - or the trail shows the critic loop ended unresolved on an owner-directed batch - do not accept it away: return NEEDS_HUMAN with the conflict stated in result.questions, or PLAN_REVISION_REQUIRED naming the missing element.',
+          'REVIEW TRAIL AND OWNER INSTRUCTIONS: the payload reviewTrail lists each repair round\'s summary for this batch, and ownerInstructions quotes any owner instruction (LOCAL_REPLAN) the batch carries. Judge the final diff against both. If the diff drops, reverses, or hollows out an element an owner instruction demanded, do not accept it away: return NEEDS_HUMAN with the conflict stated in result.questions, or PLAN_REVISION_REQUIRED naming the missing element.',
           'Submit the PM decision through the provider\'s structured role-result mechanism when available. Use outcome PLAN_ACCEPTED|PLAN_REVISION_REQUIRED|NEEDS_HUMAN with result.reason, result.startDelivery, optional result.guidance, and result.questions. For PLAN_ACCEPTED, result.approvedDiffHash must carry the payload planDiff.diffHash verbatim - your acceptance approves that exact diff, and an empty planDiff cannot be accepted for a batch whose purpose is to change the plan. Use NEEDS_HUMAN only when the requirements/goal themselves are the problem (unclear, contradictory, infeasible, or missing a decision only the requirements owner can make); it is honored only with concrete questions in result.questions - a question-less NEEDS_HUMAN is rejected and treated as a revision request. For any plan problem, use PLAN_REVISION_REQUIRED. Terminal prose or JSON is NOT a result; if you do not submit through the structured mechanism, the attempt fails.',
-          'Delivery has a durable gate. Tech Lead/validator/critic can never start delivery. For PLAN_ACCEPTED, set result.startDelivery=true only when you explicitly authorize delivery to begin or resume now. Set it false to keep delivery gated. For an existing project whose required human review/requirements approval has not been recorded, delivery must remain gated until it has been; only a later PM review may explicitly start it.',
+          'Delivery has a durable gate. Tech Lead/validator can never start delivery. For PLAN_ACCEPTED, set result.startDelivery=true only when you explicitly authorize delivery to begin or resume now. Set it false to keep delivery gated. For an existing project whose required human review/requirements approval has not been recorded, delivery must remain gated until it has been; only a later PM review may explicitly start it.',
           'REVISION ROUND CAP: revision rounds are capped per draft lineage (5); a further rejection after the cap parks the plan for a human decision instead of spawning another replan. Write guidance that can settle the plan in one round - complete, clause-level, and final - rather than guidance that spends rounds.',
           JSON.stringify({
             project: { id: project.id, spec: project.spec ?? null, mode: project.mode ?? 'NEW', sourcePath: project.sourcePath ?? null },

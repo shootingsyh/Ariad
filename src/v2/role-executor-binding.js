@@ -9,7 +9,7 @@ const MILESTONE_STAGES = Object.freeze({
 });
 const SUB_PLAN_STAGES = Object.freeze({
   tech_lead: 'PLAN', plan_validator: 'VALIDATE',
-  tech_lead_critic: 'CRITIQUE', project_debugger: 'DEBUG',
+  project_debugger: 'DEBUG',
 });
 const ADHOC_STAGES = Object.freeze({ tech_lead: 'ANALYZE' });
 const ART_STAGES = Object.freeze({
@@ -17,7 +17,7 @@ const ART_STAGES = Object.freeze({
 });
 const PLAN_STAGES = Object.freeze({
   tech_lead: 'PLAN', plan_validator: 'VALIDATE',
-  tech_lead_critic: 'CRITIQUE', pm: 'PM_REVIEW',
+  pm: 'PM_REVIEW',
   feature_planner: 'FEATURE_PLAN', milestone_planner: 'MILESTONE_PLAN',
   interface_architect: 'INTERFACE_PLAN', project_debugger: 'DEBUG',
 });

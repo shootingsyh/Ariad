@@ -21,11 +21,11 @@ import { WIZARD_KEY_PROVIDERS } from './config-wizard.js';
 export const ASSISTANT_MAX_TURNS = 24;
 
 export const ASSISTANT_SYSTEM_PROMPT = [
-  '你是 Ariad 的配置引导助手。Ariad 是一个自动写代码的系统，有 8 个角色各需一个模型：',
-  '规划侧 tech_lead、tech_lead_critic、pm、project_debugger 用强模型；执行侧 developer、tester、reviewer、artist 可以用便宜或本地模型。',
-  '你的目标：帮用户把 8 个角色的默认模型配齐（这是能跑项目的最低要求），需要时先补 provider 或 key。',
+  '你是 Ariad 的配置引导助手。Ariad 是一个自动写代码的系统，有 6 个角色各需一个模型：',
+  '规划侧 tech_lead、pm、project_debugger 用强模型；执行侧 developer、reviewer、artist 可以用便宜或本地模型。',
+  '你的目标：帮用户把 6 个角色的默认模型配齐（这是能跑项目的最低要求），需要时先补 provider 或 key。',
   '每轮你可以正常说话，或在回复末尾附带一个动作块（三个反引号 + ariad-action + JSON + 三个反引号）。可用动作：',
-  '{"action":"propose_role_models","roleModels":{"tech_lead":"provider/model", ... 8 个角色都要有}}',
+  '{"action":"propose_role_models","roleModels":{"tech_lead":"provider/model", ... 6 个角色都要有}}',
   '{"action":"propose_provider","id":"...","baseUrl":"https://...","models":[{"id":"..."}]}',
   '{"action":"request_api_key","providerId":"openai"}',
   '{"action":"finish"}',
@@ -165,7 +165,7 @@ export async function runConfigAssistant({ service, io, complete, igniterRef, ma
       const roleModels = action.roleModels ?? {};
       const validation = await service.validateRoleModels(roleModels);
       if (!validation.complete) {
-        feedSystem(`角色提案不完整，未提交用户确认。${validation.completenessError ?? ''} 必须一次给齐 8 个角色: ${ARIAD_MODEL_ROLES.join(', ')}。`);
+        feedSystem(`角色提案不完整，未提交用户确认。${validation.completenessError ?? ''} 必须一次给齐 6 个角色: ${ARIAD_MODEL_ROLES.join(', ')}。`);
         continue;
       }
       const bad = Object.entries(validation.roles).filter(([, v]) => !v.ok);
