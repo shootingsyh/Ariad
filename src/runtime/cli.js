@@ -62,6 +62,9 @@ function parse(argv) {
   let analysisInstruction = null;
   let replanInstruction = null;
   let decision = null;
+  let artTaskId = null;
+  let artSummary = null;
+  const artArtifacts = [];
   let roleModels = null;
   let goal = null;
   let sourcePath = null;
@@ -85,6 +88,7 @@ function parse(argv) {
   if (scope === 'project' && action === 'analyze') analysisInstruction = arguments_.shift() ?? null;
   if (scope === 'project' && action === 'replan') replanInstruction = arguments_.shift() ?? null;
   if (scope === 'project' && action === 'decide') decision = arguments_.shift() ?? null;
+  if (scope === 'project' && action === 'external-submit') artTaskId = arguments_.shift() ?? null;
   if (scope === 'project' && action === 'issue-open') {
     if (!arguments_.length) throw new Error('issue-open requires JSON');
     issue = JSON.parse(arguments_.shift());
@@ -173,9 +177,11 @@ function parse(argv) {
       roleModels = JSON.parse(rest[++i]);
       continue;
     }
+    if (rest[i] === '--summary') { artSummary = rest[++i] ?? null; continue; }
+    if (rest[i] === '--artifact') { if (rest[i+1]) artArtifacts.push(rest[++i]); continue; }
     throw new Error(`unknown argument: ${rest[i]}`);
   }
-  return { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, replanInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, dbFile, upToSeq, unreadOnly, expectedSha256, discardPlanning, freshStore };
+  return { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, replanInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, dbFile, upToSeq, unreadOnly, expectedSha256, discardPlanning, freshStore, artTaskId, artSummary, artArtifacts };
 }
 
 
