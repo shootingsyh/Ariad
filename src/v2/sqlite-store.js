@@ -794,10 +794,32 @@ export class SQLiteV2Store {
        WHERE project_id = ? AND batch_id = ? AND state = 'CLAIMED'`
     ).run(now, projectId, batchId);
     const delivery = this.listTasksByScope(projectId, 'delivery');
+    // The TL's verified issueDispositions are the assignment record
+    // when the fix was planned into the draft (no issueRefs stamped
+    // on the spec tasks): the deterministic gate already verified
+    // every claimed id exists, so completion links the issue to
+    // those tasks and reconcileAssignedIssues can close it when
+    // they finish. Without this the issue sat TRIAGED_UNASSIGNED
+    // even though its fix task ran and completed (wordcount
+    // batch-8, 2026-12-19).
+    const dispositionAssigned = new Map();
+    for (const task of this.listAllTasks(projectId) ?? []) {
+      if (task?.input?.planningBatchId !== batchId) continue;
+      for (const entry of task.history ?? []) {
+        if (entry?.type !== 'ROLE_RESULT') continue;
+        for (const disposition of entry.result?.issueDispositions ?? []) {
+          if (!disposition?.issueId || !Array.isArray(disposition.assignedTaskIds)) continue;
+          dispositionAssigned.set(disposition.issueId, disposition.assignedTaskIds);
+        }
+      }
+    }
     for (const item of batch) {
       if (item.request?.purpose !== 'TRIAGE_AND_ASSIGN_ISSUE' || !item.request?.issueId) continue;
       const issueId = item.request.issueId;
-      const assigned = delivery.filter(task => (task.issueRefs ?? []).includes(issueId)).map(task => task.id);
+      const assigned = [...new Set([
+        ...delivery.filter(task => (task.issueRefs ?? []).includes(issueId)).map(task => task.id),
+        ...(dispositionAssigned.get(issueId) ?? []),
+      ])];
       const issue = this.getIssue(issueId);
       if (!issue) continue;
       this.updateIssue(issueId, {

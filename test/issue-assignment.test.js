@@ -119,3 +119,37 @@ test('evaluateIssueAssignment: only the last authorship result is judged', () =>
   assert.equal(regressed.ok, false);
   assert.equal(regressed.code, 'ISSUE_ASSIGNMENT_UNVERIFIED');
 });
+
+test('completePlanningBatch links the issue from TL issueDispositions when fix tasks carry no issueRefs', async () => {
+  const { SQLiteV2Store } = await import('../src/v2/sqlite-store.js');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'ariad-issue-link-'));
+  const store = new SQLiteV2Store(join(dir, 'state.db'));
+  try {
+    store.createProject({ id: 'P' });
+    const issue = store.createIssue({ projectId: 'P', title: 'option order', description: 'x', severity: 'low' });
+    store.enqueuePlanningRequest({
+      id: 'R1', projectId: 'P',
+      request: { purpose: 'TRIAGE_AND_ASSIGN_ISSUE', issueId: issue.id },
+    });
+    store.updateIssue(issue.id, { state: 'TRIAGE_PENDING', planningRequestId: 'R1' });
+    store.createTask({
+      id: 'fix-1', projectId: 'P', taskKind: 'FEATURE_TASK', stage: 'developer', state: 'READY',
+    });
+    store.createPlanningBatch({
+      projectId: 'P', batchId: 'batch-1-1', requestIds: ['R1'],
+      tasks: [{ id: 'planner:batch-1-1:tl', stage: 'tech_lead', taskKind: 'PLANNING', input: { purpose: 'TL_PLANNING', planningBatchId: 'batch-1-1' } }],
+    });
+    const tl = store.getTask('planner:batch-1-1:tl');
+    store.appendTaskHistory(tl.id, tl.version, {
+      type: 'ROLE_RESULT', role: 'tech_lead', outcome: 'PLANNED',
+      result: { issueDispositions: [{ issueId: issue.id, disposition: 'VALID_ASSIGNED', assignedTaskIds: ['fix-1'] }] },
+    }, { state: 'DONE' });
+    store.completePlanningBatch('P', 'batch-1-1');
+    const linked = store.getIssue(issue.id);
+    assert.equal(linked.state, 'ASSIGNED');
+    assert.deepEqual(linked.assignedTaskIds, ['fix-1']);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
