@@ -14,6 +14,7 @@ import { VersionedStore } from './versioned-store.js';
 import { promoteVersionedDraft } from './versioned-promotion.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { canonicalRole } from '../runtime/role-models.js';
 
 export const PLAN_RESULT_TRANSITION = Symbol('planResultTransition');
 
@@ -905,7 +906,7 @@ export function createDefaultV2Roles({
 
   const prepareLlm = (task, v2Prompt, extra = {}) => {
     const executionMetadata = executionMetadataFor(task);
-    const sharedDeliveryContext = ['developer', 'reviewer'].includes(task.stage);
+    const sharedDeliveryContext = ['developer', 'reviewer'].includes(canonicalRole(task.stage));
     const roleBoundaryContext = null; // file-bundle boundary context retired with the legacy pipeline; contracts live in the DB spec.
     const taskArtifact = sharedDeliveryContext
       ? buildTaskContextArtifact({ task, boundaryContext: roleBoundaryContext, artifactRoot })
@@ -946,11 +947,11 @@ export function createDefaultV2Roles({
         reportIssue: issue => reportIssue(issue),
       } : {}),
       context: {
-        role: task.stage,
+        role: canonicalRole(task.stage),
         executionCapabilities: [...executionCapabilities],
         ...(modelRef ? {
           roleModelRef: modelRef,
-          roleModels: { [task.stage]: modelRef },
+          roleModels: { [canonicalRole(task.stage)]: modelRef },
         } : {}),
         ...(executionMetadata.thinkingLevel ? { thinkingLevel: executionMetadata.thinkingLevel } : {}),
         ...(artPipelineEnabled ? { artPipelineEnabled: true } : {}),

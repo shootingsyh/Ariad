@@ -9,7 +9,7 @@ import { SQLiteV2Store } from '../v2/sqlite-store.js';
 import { VersionedTaskStore } from '../v2/versioned-task-store.js';
 import { VersionedStore } from '../v2/versioned-store.js';
 import { isAdhocAnalysis, openDiagnosisGate } from '../v2/control-task-policy.js';
-import { requireCompleteRoleModels, requiredModelRoles , thinkingLevelForRole } from './role-models.js';
+import { requireCompleteRoleModels, requiredModelRoles , thinkingLevelForRole, canonicalRole } from './role-models.js';
 import { MemoryCurator } from './memory-curator.js';
 import { StandaloneProjectRuntime } from './standalone-project-runtime.js';
 import { PROJECT_CONTROL_MACHINE, deriveProjectExecutionState } from '../v2/state-machine.js';
@@ -131,7 +131,7 @@ export class AriadService {
         provider: this.provider,
         sharedResources: this.sharedResources,
         codeIntelligence,
-        resolveRoleModel: role => this.manager.status(project.id).roleModels?.[role] ?? null,
+        resolveRoleModel: role => this.manager.status(project.id).roleModels?.[canonicalRole(role)] ?? null,
         resolveRoleThinkingLevel: role => thinkingLevelForRole(role, this.manager.status(project.id).roleThinkingLevels ?? {}),
         onStoreFatal: this.onStoreFatal,
         residencyOps: this.residencyOps,

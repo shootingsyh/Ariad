@@ -11,6 +11,13 @@ export const ARIAD_MODEL_ROLES = Object.freeze([
 // are normalized, but required only while the feature that uses them is
 // enabled (see requiredModelRoles). Kept out of ARIAD_MODEL_ROLES so
 // install-level role defaults stay complete without them.
+// Legacy stages removed 2026-12-19: test_engineer/tester merged into
+// developer (dev writes its own unittests). Persisted tasks may still
+// carry those stages; every role-resolution path must alias them.
+export function canonicalRole(role) {
+  return (role === 'test_engineer' || role === 'tester') ? 'developer' : role;
+}
+
 export const OPTIONAL_MODEL_ROLES = Object.freeze(['art_reviewer']);
 
 // The art reviewer is pinned to a cloud model (art pipeline design v2):
@@ -92,6 +99,7 @@ export function normalizeRoleThinkingLevels(value = {}) {
   const allowed = new Set([...ARIAD_MODEL_ROLES, ...OPTIONAL_MODEL_ROLES, 'ux_reviewer']);
   const result = {};
   for (const [role, raw] of Object.entries(value)) {
+    if (role === 'tester' || role === 'test_engineer' || role === 'system_debugger' || role === 'tech_lead_critic') continue;
     if (!allowed.has(role)) throw new Error(`unknown Ariad thinking-level role: ${role}`);
     const level = String(raw ?? '').trim().toLowerCase();
     if (!ARIAD_THINKING_LEVELS.includes(level)) {
@@ -104,5 +112,6 @@ export function normalizeRoleThinkingLevels(value = {}) {
 
 export function thinkingLevelForRole(role, overrides = {}) {
   const normalized = normalizeRoleThinkingLevels(overrides ?? {});
-  return normalized[role] ?? DEFAULT_ROLE_THINKING_LEVELS[role] ?? 'medium';
+  const canonical = canonicalRole(role);
+  return normalized[canonical] ?? DEFAULT_ROLE_THINKING_LEVELS[canonical] ?? 'medium';
 }

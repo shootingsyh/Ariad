@@ -10,6 +10,7 @@ import { DEFAULT_RESIDENCY_CONFIG, evaluateMediaSwitch, residencyBatchInFlight, 
 import { applyTaskEvent } from './state-machine.js';
 import { developerTaskPolicyFailure, isApprovalGateTask } from './developer-task-policy.js';
 import { controlTaskPolicyFailure, isAdhocAnalysis, scopeOfTask, TASK_KINDS } from './control-task-policy.js';
+import { canonicalRole } from '../runtime/role-models.js';
 
 // Task-pinned local model (2026-11-20; capacity raised to 2 by owner,
 // 2026-12-09): the 'local-llm' resource serves up to LOCAL_LLM_CAPACITY
@@ -471,8 +472,7 @@ export class V2Scheduler {
       // Legacy stages removed 2026-12-19 (test_engineer/tester merged
       // into developer): dispatch those tasks as developer instead of
       // crashing the whole project tick on unknown role.
-      const stage = (task.stage === 'test_engineer' || task.stage === 'tester')
-        ? 'developer' : task.stage;
+      const stage = canonicalRole(task.stage);
       let role;
       try { role = this.roles.get(stage); } catch { continue; }
       const spec = role.prepare({ project, task });
