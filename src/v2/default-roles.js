@@ -3,12 +3,12 @@ import { deriveExecutionHandoff } from '../runtime/role-run-prompt.js';
 import { buildTaskContextArtifact, writeTaskContextArtifact } from '../runtime/task-context-artifact.js';
 import { acceptanceCriteriaForTask, acceptanceCriterionIds } from './acceptance.js';
 import { artCapabilityRecommendations, artSpecForTask, requiredArtCapabilities } from './art-capabilities.js';
-import { validatePlanAutonomy } from './autonomy.js';
 import { TASK_KINDS, scopeOfTask } from './control-task-policy.js';
-import { docsRegimeAdopted, requirementsStatus, uxDesignStatus, validateFeatureDocs } from './project-docs.js';
+import { docsRegimeAdopted, requirementsStatus, uxDesignStatus } from './project-docs.js';
 import { roleExecutorBinding } from './role-executor-binding.js';
 import { executorTransitionFromResult } from './role-executor-transition.js';
 import { completeTakeoverReview } from './takeover-gate.js';
+import { validatePlanDraft } from './plan-validation.js';
 import { VersionedStore } from './versioned-store.js';
 import { promoteVersionedDraft } from './versioned-promotion.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
@@ -111,8 +111,6 @@ export function pmRevisionRoundsSinceAcceptance(store, projectId) {
 }
 
 import { pmEscalationHasQuestions, taskHasArtistFlow, flowTasks, latestRoleResult, predecessorResults, failureCount, roleSealFailureCount, strategyEpoch, planningBatchRequests, isTakeoverPlanningTask, iterationRequest, debugHoldPending } from './planning-helpers.js';
-import { authorshipResultsForBatch } from './sweep-accounting.js';
-import { evaluateIssueAssignment } from './issue-assignment.js';
 import { ARTIST_PROMPT, CODE_NAVIGATION_PROMPT, DEVELOPER_REUSE_PROMPT, REVIEWER_FRESH_EVIDENCE_PROMPT, deliveryRoleSuffix, plannerPrompt, planPayloadFromStore } from './role-prompts.js';
 export function createDefaultV2Roles({
   store,
@@ -941,67 +939,6 @@ export function createDefaultV2Roles({
     };
   };
 
-  // Feature-phase validation (three-pass pipeline): passes 1 and 2 land
-  // feature contracts and documents before any task tree exists, so the
-  // full-draft verdict does not apply yet. A phase draft passes when its
-  // contracts are structurally valid and every contract this draft adds
-  // or changes already carries its feature document and index entry.
-  // Task-tree problems are expected at this point - pass 3 owns the task
-  // tree - and are reported as deferred advisories, not failures.
-  // The full validation still runs on the finished plan.
-  const validateFeaturePhase = ({ task, validatorProject }) => {
-    const phase = task.input?.phase === 'nonfunctional' ? 'nonfunctional' : 'functional';
-    const fail = (error, errorCode) => ({
-      outcome: 'NOT_PASS',
-      result: { valid: false, plan: null, phase, error, errorCode },
-    });
-    const draftStore = new VersionedStore(store.filePath ?? join(validatorProject.workspace, '.ariad', 'state.db'));
-    try {
-      const draft = draftStore.getOpenDraft();
-      if (!draft) {
-        return fail('NO_OPEN_DRAFT: this is a DB-first (versionedTree) project - author the feature tree into a database draft with the ariad_tree_patch tool (openDraft, then applyOps) before validation', 'NO_OPEN_DRAFT');
-      }
-      const contracts = draftStore.listSpecContracts(draft.version);
-      if (!contracts.length) {
-        return fail('FEATURE_DRAFT_EMPTY: the open DB draft contains no feature contracts - author the feature tree into it with ariad_tree_patch applyOps before validation', 'FEATURE_DRAFT_EMPTY');
-      }
-      const allErrors = draftStore.validateVersion(draft.version);
-      const isContractError = e => e.startsWith('contract ') || e.includes('feature tree cycle');
-      const contractErrors = allErrors.filter(isContractError);
-      if (contractErrors.length) {
-        return fail('DRAFT_INVALID: ' + contractErrors.join('; '), 'DRAFT_INVALID');
-      }
-      try {
-        const diff = draftStore.diffDraft();
-        validateFeatureDocs(validatorProject.workspace, {
-          changedNodeIds: [...diff.contracts.added, ...diff.contracts.changed],
-          removedNodeIds: diff.contracts.removed,
-        });
-      } catch (error) {
-        return fail(error?.message ?? String(error), error?.code ?? 'PROJECT_DOCS_INCOMPLETE');
-      }
-      return {
-        outcome: 'PASS',
-        result: {
-          valid: true,
-          phase,
-          plan: {
-            source: 'db-draft-features',
-            version: draft.version,
-            phase,
-            contractCount: contracts.length,
-            taskCount: draftStore.listSpecTasks(draft.version).length,
-            taskErrorsDeferredToTaskPass: allErrors.filter(e => !isContractError(e)),
-          },
-          error: null,
-          errorCode: null,
-        },
-      };
-    } finally {
-      draftStore.close();
-    }
-  };
-
   const roleDefinitions = {
     artist: {
       prepare: ({ task }) => {
@@ -1498,120 +1435,10 @@ export function createDefaultV2Roles({
       prepare: ({ task }) => ({
         provider: codeProviderId,
         executionProvenance: executionProvenanceFor(task),
-        execute: async () => {
-          const validatorProject = store.getProject(task.projectId);
-          // DB-first validation (the only validation since 2026-10-31):
-          // the verdict rests on the open DB draft alone.
-            // Requirements gate, front-moved from promotion (design
-            // 2026-10-31): a DB draft is validated only against
-            // human-approved requirements, so a decomposition can no
-            // longer be built and reviewed on unfinalized ground. PM
-            // authors the document; the human approves it (hash-pinned).
-            if (docsRegimeAdopted(validatorProject.workspace)) {
-              const reqStatus = requirementsStatus(validatorProject.workspace);
-              if (!reqStatus.exists) {
-                return {
-                  outcome: 'NOT_PASS',
-                  result: { valid: false, plan: null, error: 'REQUIREMENTS_NOT_FINALIZED: .ariad/docs/REQUIREMENTS.md is missing \u2014 PM must author the version requirements document (reverse-engineering a baseline from the implemented state when none exists) and a human must approve it before a DB draft can be validated', errorCode: 'REQUIREMENTS_NOT_FINALIZED' },
-                };
-              }
-              if (!reqStatus.approved) {
-                return {
-                  outcome: 'NOT_PASS',
-                  result: { valid: false, plan: null, error: 'REQUIREMENTS_NOT_APPROVED: the requirements document was edited after approval (or never approved) \u2014 a human must approve it (ariad project approve-requirements) before a DB draft can be validated', errorCode: 'REQUIREMENTS_NOT_APPROVED' },
-                };
-              }
-            }
-            if (task.input?.purpose === 'PLANNER_VALIDATE_FEATURES') {
-              return validateFeaturePhase({ task, validatorProject });
-            }
-            const draftStore = new VersionedStore(store.filePath ?? join(validatorProject.workspace, '.ariad', 'state.db'));
-            try {
-              const draft = draftStore.getOpenDraft();
-              if (!draft) {
-                return {
-                  outcome: 'NOT_PASS',
-                  result: { valid: false, plan: null, error: 'NO_OPEN_DRAFT: this is a DB-first (versionedTree) project - the plan must be authored into a database draft with the ariad_tree_patch tool (openDraft, then applyOps); planner artifact files alone cannot be promoted', errorCode: 'NO_OPEN_DRAFT' },
-                };
-              }
-              const draftTasks = draftStore.listSpecTasks(draft.version);
-              const draftContracts = draftStore.listSpecContracts(draft.version);
-              if (draftTasks.length === 0) {
-                return {
-                  outcome: 'NOT_PASS',
-                  result: { valid: false, plan: null, error: 'DRAFT_EMPTY: the open DB draft contains no tasks - author the tree into it with ariad_tree_patch applyOps before validation', errorCode: 'DRAFT_EMPTY' },
-                };
-              }
-              const draftErrors = draftStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled, requireCheckCoverage: true });
-              if (draftErrors.length) {
-                return {
-                  outcome: 'NOT_PASS',
-                  result: { valid: false, plan: null, error: 'DRAFT_INVALID: ' + draftErrors.join('; '), errorCode: 'DRAFT_INVALID' },
-                };
-              }
-              // Autonomy policy, carried into the DB-first validator: a
-              // plan may not require external/manual human labor unless
-              // the human explicitly requested it.
-              try {
-                validatePlanAutonomy({ tasks: draftTasks }, planningBatchRequests(store, task));
-              } catch (error) {
-                return {
-                  outcome: 'NOT_PASS',
-                  result: { valid: false, plan: null, error: error?.message ?? String(error), errorCode: error?.code ?? 'INVALID_AUTONOMY_REQUIREMENT' },
-                };
-              }
-              // Sweep accounting (owner design, 2026-11-22): the
-              // accounting is no longer authored by the Tech Lead or gated
-              // here. It is DERIVED from the draft diff and attached to
-              // the PASS plan below; reviewers judge the diff itself.
-              // Issue assignment gate (2026-11-16): in a batch that
-              // triages issues, the batch's final Tech Lead result must
-              // disposition every triaged issue, and every task ID it
-              // claims as an assignee must exist - in this draft or
-              // among the project's live tasks (inserted fix tasks
-              // live outside the spec). An unverified claim is how
-              // SRPG batch-79 lost T-fix-troops-down-dimension-gate:
-              // decompose claimed it, the PM accepted, it existed
-              // nowhere, and the issue sat TRIAGED_UNASSIGNED.
-              if (typeof store?.listAllTasks === 'function') {
-                const batchRequests = planningBatchRequests(store, task);
-                if (batchRequests.some(item => item?.request?.purpose === 'TRIAGE_AND_ASSIGN_ISSUE')) {
-                  const liveTaskIds = (store.listAllTasks(task.projectId) ?? []).map(t => t.id).filter(Boolean);
-                  const verdict = evaluateIssueAssignment({
-                    requests: batchRequests,
-                    authorshipResults: authorshipResultsForBatch(store, task),
-                    draftTaskIds: draftTasks.map(t => t.id).filter(Boolean),
-                    liveTaskIds,
-                  });
-                  if (!verdict.ok) {
-                    return {
-                      outcome: 'NOT_PASS',
-                      result: { valid: false, plan: null, error: `${verdict.code}: ${verdict.error}`, errorCode: verdict.code },
-                    };
-                  }
-                }
-              }
-              // DB-first verdict rests on the draft alone: do not fall
-              // through to the on-disk planner bundle below - it is a
-              // legacy medium for versioned projects and a stale bundle
-              // must not fail a valid draft (SRPG, 2026-10-31).
-              // The PASS result carries only a stub (owner design,
-              // 2026-11-22): the plan lives in the versioned store,
-              // and the PM payload builder loads the full draft
-              // from the store by version at dispatch time
-              // (planPayloadFromStore) - reviewers judge the diff
-              // and read the complete draft text from the workspace
-              // file it names when they need it; no validator task
-              // archives another copy of the tree.
-              const planDiff = draftStore.diffDraft();
-              return {
-                outcome: 'PASS',
-                result: { valid: true, plan: { source: 'db-draft', version: draft.version, taskCount: draftTasks.length, diffHash: planDiff.diffHash }, error: null, errorCode: null },
-              };
-            } finally {
-              draftStore.close();
-            }
-        },
+        execute: async () => validatePlanDraft({
+          store, task, project: store.getProject(task.projectId),
+          uxReviewEnabled, artPipelineEnabled,
+        }),
       }),
       transition: ({ task, result }) => planResultTransition(task, result),
     },
