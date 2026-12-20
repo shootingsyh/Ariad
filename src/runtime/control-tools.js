@@ -47,6 +47,11 @@ export class AriadControlTools {
     return this.manager.setDebugHold(name, debugHold);
   }
 
+  setLocalSlots(name, localSlots) {
+    if (!name) throw new Error('project name is required');
+    return this.manager.setLocalSlots(name, localSlots ?? {});
+  }
+
   setRoleModels(name, roleModels) {
     if (!name) throw new Error('project name is required');
     const normalized = normalizeRoleModels(roleModels ?? {});
@@ -152,6 +157,7 @@ export class AriadControlTools {
       case 'set_ux_review': return this.setUxReview(input.name, input.uxReview);
       case 'set_art_pipeline': return this.setArtPipeline(input.name, input.artPipeline);
       case 'set_debug_hold': return this.setDebugHold(input.name, input.debugHold);
+      case 'set_local_slots': return this.setLocalSlots(input.name, input.localSlots);
       case 'create': return this.create(input);
       case 'takeover': return this.takeover(input);
       case 'adopt': return this.adopt(input);

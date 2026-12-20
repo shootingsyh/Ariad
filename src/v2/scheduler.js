@@ -44,6 +44,20 @@ export function localLlmCapacity() {
   return Number.isInteger(configured) && configured >= 1 ? configured : LOCAL_LLM_CAPACITY;
 }
 
+// Per-project local-slot quota (owner, 2026-12-19: two projects at
+// once, two local slots each). project.localSlots caps how many
+// local-llm pipelines THIS project may hold concurrently; the
+// daemon-wide localLlmCapacity (shared ResourcePool) still bounds
+// the total across projects, so one project cannot starve another
+// once both carry a quota. Unset/null means no per-project cap -
+// the project may use the whole global capacity (the pre-quota
+// behavior). 0 means no local work at all (cloud roles only).
+export function projectLocalLlmCap(project) {
+  const slots = project?.localSlots;
+  if (Number.isInteger(slots) && slots >= 0) return Math.min(slots, localLlmCapacity());
+  return localLlmCapacity();
+}
+
 // Holder ids on the project record. Projects written before the
 // capacity-2 change carry a single localLlmHolderTaskId; it still counts
 // as one hold until the record is next written in the new shape.
@@ -265,6 +279,7 @@ export class V2Scheduler {
 
     const allTasks = this.store.listAllTasks(projectId);
     let localHolders = adhocOnly ? [] : activeLocalLlmHolders(allTasks, project);
+    const localCap = projectLocalLlmCap(project);
     const localHolderIds = new Set(localHolders.map(holder => holder.id));
     // A human-approved PM review remains resumable after its planning request
     // has been marked PLANNED. It must finish the review gate before Delivery
@@ -460,7 +475,7 @@ export class V2Scheduler {
       // While a task holds the local model, no other task's local stage
       // may start; the holder's own stages and all cloud stages proceed.
       if (!adhocOnly && requirements.includes(LOCAL_LLM_RESOURCE)
-        && !localHolderIds.has(task.id) && localHolders.length >= localLlmCapacity()) continue;
+        && !localHolderIds.has(task.id) && localHolders.length >= localCap) continue;
       // Residency gate: a stage whose service is not resident waits.
       // Media work dispatches only inside its residency batch; local
       // work waits out a media residency. Cloud stages (no service
@@ -510,7 +525,7 @@ export class V2Scheduler {
       // A task's first local dispatch takes a hold for its pipeline
       // while a slot is free; holders keep theirs across stages.
       if (!adhocOnly && requirements.includes(LOCAL_LLM_RESOURCE)
-        && !localHolderIds.has(task.id) && localHolders.length < localLlmCapacity()) {
+        && !localHolderIds.has(task.id) && localHolders.length < localCap) {
         localHolders = [...localHolders, task];
         localHolderIds.add(task.id);
         try {

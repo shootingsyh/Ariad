@@ -186,3 +186,121 @@ test('recover clears a wedged interrupted hold but keeps a between-stages hold',
     assert.equal(fx.store.getProject('p').localLlmHolderTaskId, 'between');
   } finally { fx.store.close(); rmSync(fx.dir, { recursive: true, force: true }); }
 });
+
+// Per-project local-slot quota (owner, 2026-12-19): two projects at
+// once, two local slots each, global capacity 4.
+import { projectLocalLlmCap } from '../src/v2/scheduler.js';
+
+test('projectLocalLlmCap: unset means global capacity, quota caps below it, 0 means no local work', () => {
+  const prior = process.env.ARIAD_LOCAL_LLM_CAPACITY;
+  process.env.ARIAD_LOCAL_LLM_CAPACITY = '4';
+  try {
+    assert.equal(projectLocalLlmCap({}), 4);
+    assert.equal(projectLocalLlmCap({ localSlots: null }), 4);
+    assert.equal(projectLocalLlmCap({ localSlots: 2 }), 2);
+    assert.equal(projectLocalLlmCap({ localSlots: 99 }), 4, 'quota never exceeds the global capacity');
+    assert.equal(projectLocalLlmCap({ localSlots: 0 }), 0);
+    assert.equal(projectLocalLlmCap({ localSlots: '2' }), 4, 'non-integer quota is ignored');
+  } finally {
+    if (prior === undefined) delete process.env.ARIAD_LOCAL_LLM_CAPACITY;
+    else process.env.ARIAD_LOCAL_LLM_CAPACITY = prior;
+  }
+});
+
+function quotaFixture(projectId, { localSlots, resources }) {
+  const dir = mkdtempSync(join(tmpdir(), `ariad-local-quota-${projectId}-`));
+  const store = new SQLiteV2Store(join(dir, 'state.db'));
+  store.createProject({
+    id: projectId, spec: 'fixture', deliveryEnabled: true,
+    unifiedTaskCompilerVersion: 1, deliveryPlanVersion: 3,
+    ...(localSlots !== undefined ? { localSlots } : {}),
+  });
+  const roles = new RoleRegistry();
+  roles.register('developer', {
+    prepare: () => ({ provider: 'fake', resources: ['local-llm'] }),
+    transition: () => { throw new Error('legacy role transition invoked'); },
+  });
+  let counter = 0;
+  const provider = {
+    id: 'fake',
+    async start() { return { externalId: `${projectId}-${++counter}` }; },
+    async poll() { return { state: 'RUNNING' }; },
+    async cancel() {},
+  };
+  const providers = new ProviderRegistry(); providers.register(provider);
+  const scheduler = new V2Scheduler({ store, roles, providers, resources });
+  const addTasks = (n) => {
+    for (let i = 0; i < n; i += 1) {
+      store.createTask({
+        id: `${projectId}-t${i}`, projectId, taskKind: 'MILESTONE_TASK', stage: 'developer',
+        state: 'READY', milestoneId: 'A', executionMode: 'implementation',
+        unifiedTaskSchemaVersion: 1, dependsOn: [], input: { milestoneId: 'A' }, history: [],
+      });
+    }
+  };
+  return { dir, store, scheduler, addTasks, cleanup: () => { store.close(); rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test('two projects with localSlots=2 each run two local pipelines apiece under global capacity 4', async () => {
+  const prior = process.env.ARIAD_LOCAL_LLM_CAPACITY;
+  process.env.ARIAD_LOCAL_LLM_CAPACITY = '4';
+  const resources = new ResourcePool({ 'local-llm': 4 });
+  const a = quotaFixture('pa', { localSlots: 2, resources });
+  const b = quotaFixture('pb', { localSlots: 2, resources });
+  try {
+    a.addTasks(4); b.addTasks(4);
+    const firstA = await a.scheduler.tick('pa');
+    assert.equal(firstA.started.length, 2, 'project A capped at its 2 slots, not the global 4');
+    const firstB = await b.scheduler.tick('pb');
+    assert.equal(firstB.started.length, 2, 'project B still gets its 2 slots; A cannot starve it');
+    const secondA = await a.scheduler.tick('pa');
+    assert.equal(secondA.started.length, 0);
+    const secondB = await b.scheduler.tick('pb');
+    assert.equal(secondB.started.length, 0);
+    assert.equal(a.store.getProject('pa').localLlmHolderTaskIds.length, 2);
+    assert.equal(b.store.getProject('pb').localLlmHolderTaskIds.length, 2);
+  } finally {
+    a.cleanup(); b.cleanup();
+    if (prior === undefined) delete process.env.ARIAD_LOCAL_LLM_CAPACITY;
+    else process.env.ARIAD_LOCAL_LLM_CAPACITY = prior;
+  }
+});
+
+test('localSlots=1 caps a single project; unset quota may use the whole global capacity', async () => {
+  const prior = process.env.ARIAD_LOCAL_LLM_CAPACITY;
+  process.env.ARIAD_LOCAL_LLM_CAPACITY = '4';
+  const capped = quotaFixture('pc', { localSlots: 1, resources: new ResourcePool({ 'local-llm': 4 }) });
+  const uncapped = quotaFixture('pd', { resources: new ResourcePool({ 'local-llm': 4 }) });
+  try {
+    capped.addTasks(3);
+    assert.equal((await capped.scheduler.tick('pc')).started.length, 1);
+    uncapped.addTasks(4);
+    assert.equal((await uncapped.scheduler.tick('pd')).started.length, 4, 'no quota: pre-quota behavior');
+  } finally {
+    capped.cleanup(); uncapped.cleanup();
+    if (prior === undefined) delete process.env.ARIAD_LOCAL_LLM_CAPACITY;
+    else process.env.ARIAD_LOCAL_LLM_CAPACITY = prior;
+  }
+});
+
+
+test('setLocalSlots writes the manifest quota, requires STOPPED, and clears with null', async () => {
+  const { AriadProjectManager } = await import('../src/runtime/project-manager.js');
+  const { ARIAD_MODEL_ROLES } = await import('../src/runtime/role-models.js');
+  const dir = mkdtempSync(join(tmpdir(), 'ariad-local-slots-'));
+  try {
+    const manager = new AriadProjectManager({ projectsRoot: dir });
+    const models = Object.fromEntries(ARIAD_MODEL_ROLES.map(role => [role, 'fake/model']));
+    manager.create('slots', { roleModels: models });
+    assert.equal(manager.status('slots').localSlots ?? null, null, 'default: no per-project cap');
+    manager.setLocalSlots('slots', { slots: 2 });
+    assert.equal(manager.status('slots').localSlots, 2);
+    assert.throws(() => manager.setLocalSlots('slots', { slots: -1 }), /localSlots must be/);
+    assert.throws(() => manager.setLocalSlots('slots', { slots: 1.5 }), /localSlots must be/);
+    manager.setDesiredState('slots', 'RUNNING');
+    assert.throws(() => manager.setLocalSlots('slots', { slots: 3 }), /REQUIRES_STOPPED_PROJECT/);
+    manager.setDesiredState('slots', 'STOPPED');
+    manager.setLocalSlots('slots', { slots: null });
+    assert.equal(manager.status('slots').localSlots, null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

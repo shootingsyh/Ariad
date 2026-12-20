@@ -310,6 +310,20 @@ export class AriadProjectManager {
     return this.writeManifest(name, { debug: { holdAfterPlanReview: enabled } });
   }
 
+  // Per-project local-slot quota (manifest field localSlots, synced
+  // into the store at runtime construction like artPipeline). Like
+  // the other configuration setters it requires a stopped project,
+  // so a running project's dispatch cap never changes mid-flight.
+  // slots: integer >= 0, or null to clear (no per-project cap).
+  setLocalSlots(name, { slots } = {}) {
+    if (slots !== null && !(Number.isInteger(slots) && slots >= 0)) {
+      throw new Error('localSlots must be an integer >= 0, or null to clear');
+    }
+    const project = this.status(name);
+    if (project.desiredState !== 'STOPPED') throw new Error('LOCAL_SLOTS_CONFIGURATION_REQUIRES_STOPPED_PROJECT');
+    return this.writeManifest(name, { localSlots: slots });
+  }
+
   setDesiredState(name, desiredState, audit = {}) {
     if (!['RUNNING', 'PAUSED', 'STOPPED'].includes(desiredState)) throw new Error(`invalid desired state: ${desiredState}`);
     const current = this.status(name);

@@ -121,6 +121,16 @@ export class StandaloneProjectRuntime {
         this.store.updateProject(project.id, storedProject.version, { artPipeline: manifestArtPipeline });
       } catch { /* a failed sync degrades to the next start */ }
     }
+    // Same manifest->store sync for the per-project local-slot quota:
+    // the scheduler reads localSlots from the store project record.
+    const manifestLocalSlots = Number.isInteger(project.localSlots) && project.localSlots >= 0
+      ? project.localSlots : null;
+    const storedForSlots = this.store.getProject(project.id);
+    if (storedForSlots && (storedForSlots.localSlots ?? null) !== manifestLocalSlots) {
+      try {
+        this.store.updateProject(project.id, storedForSlots.version, { localSlots: manifestLocalSlots });
+      } catch { /* a failed sync degrades to the next start */ }
+    }
 
     // db-history (opt-in per project): a session rides the shared
     // store connection; the repo's pre-commit hook drains it into
