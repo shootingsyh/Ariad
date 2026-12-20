@@ -6,7 +6,6 @@ import { artCapabilityRecommendations, artSpecForTask, requiredArtCapabilities }
 import { validatePlanAutonomy } from './autonomy.js';
 import { TASK_KINDS, scopeOfTask } from './control-task-policy.js';
 import { docsRegimeAdopted, requirementsStatus, uxDesignStatus, validateFeatureDocs } from './project-docs.js';
-import { sealRoleInterfaces } from './interface-seal.js';
 import { roleExecutorBinding } from './role-executor-binding.js';
 import { executorTransitionFromResult } from './role-executor-transition.js';
 import { completeTakeoverReview } from './takeover-gate.js';
@@ -968,53 +967,6 @@ export function createDefaultV2Roles({
     };
   };
 
-  const sealAfterPersist = async (role, task, result) => {
-    const seal = await sealRoleInterfaces({
-      role,
-      artifactRoot,
-      workspace,
-      task,
-      result,
-      codeIntelligence,
-    });
-    if (!seal.required) return null;
-    if (!seal.ok) {
-      const repairRole = seal.repairRole ?? role;
-      const priorFailures = roleSealFailureCount(task, role);
-      const exhaustedRepairBudget = priorFailures >= 3;
-      return {
-        patch: {
-          stage: exhaustedRepairBudget ? 'project_debugger' : repairRole,
-          state: 'READY',
-          execution: null,
-        },
-        transitionHistory: {
-          type: 'ROLE_SEAL_FAILED',
-          role: 'interface_seal',
-          ownerRole: role,
-          repairRole,
-          featureId: seal.featureId ?? null,
-          failures: seal.failures ?? [],
-          repairAttempt: Math.max(0, priorFailures),
-          repairBudget: 3,
-          ...(exhaustedRepairBudget ? { escalatedTo: 'project_debugger' } : {}),
-          at: new Date().toISOString(),
-        },
-      };
-    }
-    return {
-      transitionHistory: {
-        type: 'ROLE_SEALED',
-        role: 'interface_seal',
-        ownerRole: role,
-        featureId: seal.featureId ?? null,
-        sealed: seal.sealed ?? [],
-        observedCommit: seal.observedCommit ?? null,
-        at: new Date().toISOString(),
-      },
-    };
-  };
-
   // Feature-phase validation (three-pass pipeline): passes 1 and 2 land
   // feature contracts and documents before any task tree exists, so the
   // full-draft verdict does not apply yet. A phase draft passes when its
@@ -1124,11 +1076,10 @@ export function createDefaultV2Roles({
       async afterPersist({ task, result }) {
         const issueFollowUp = processDiscoveredIssues(task, result);
         if (issueFollowUp) return issueFollowUp;
-        const sealFollowUp = await sealAfterPersist('developer', task, result);
-        if (!sealFollowUp?.patch && result.outcome === 'PASS') {
+        if (result.outcome === 'PASS') {
           runAutomatedRegression({ workspace, artifactRoot, task, developerResult: result });
         }
-        return sealFollowUp;
+        return null;
       },
     },
 
@@ -1235,19 +1186,14 @@ export function createDefaultV2Roles({
       async afterPersist({ task, result }) {
         const issueFollowUp = processDiscoveredIssues(task, result);
         if (issueFollowUp) return issueFollowUp;
-        const sealFollowUp = await sealAfterPersist('reviewer', task, result);
-        if (sealFollowUp) {
-          if (sealFollowUp.patch) return sealFollowUp;
-          if (!sourceControl || task.state !== 'DONE') return sealFollowUp;
-        }
-        if (!sourceControl || task.state !== 'DONE') return sealFollowUp;
+        if (!sourceControl || task.state !== 'DONE') return null;
         store.checkpoint?.();
         const finalized = await sourceControl.finalize({
           taskId: task.id,
           strategyEpoch: strategyEpoch(task),
           devCycle: Math.max(1, failureCount(task) + 1),
         });
-        if (finalized.ok) return sealFollowUp;
+        if (finalized.ok) return null;
         const sourceControlFailures = (task.history ?? []).filter(
           entry => entry?.type === 'SYSTEM_INTERRUPTION' && entry?.role === 'source_control'
         ).length;
@@ -1627,7 +1573,7 @@ export function createDefaultV2Roles({
                   result: { valid: false, plan: null, error: 'DRAFT_EMPTY: the open DB draft contains no tasks - author the tree into it with ariad_tree_patch applyOps before validation', errorCode: 'DRAFT_EMPTY' },
                 };
               }
-              const draftErrors = draftStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled });
+              const draftErrors = draftStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled, requireCheckCoverage: true });
               if (draftErrors.length) {
                 return {
                   outcome: 'NOT_PASS',

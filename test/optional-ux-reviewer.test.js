@@ -24,8 +24,8 @@ test('UX opt-in survives DB draft authoring and stays separate from art', async 
     vs.initProject('ux-proj');
     vs.createDraft({ createdBy: 'tl' });
     vs.applyTreeOps([
-      { op: 'upsertContract', contract: { id: 'screen', nodeType: 'feature', behavior: ['The screen renders.'] } },
-      { op: 'upsertTask', task: { id: 'root', taskKind: 'FEATURE_TASK', featureId: 'screen', title: 'UX review task', intent: 'Review a screen', dependsOn: [], acceptanceCriteria: ['Screenshot meets brief'], testStrategy: 'render', ux: { required: true } } },
+      { op: 'upsertContract', contract: { id: 'screen', nodeType: 'feature', checks: [{ id: 'c1', text: 'The screen renders.' }] } },
+      { op: 'upsertTask', task: { id: 'root', taskKind: 'FEATURE_TASK', featureId: 'screen', checkIds: ['c1'], title: 'UX review task', intent: 'Review a screen', dependsOn: [], acceptanceCriteria: ['Screenshot meets brief'], testStrategy: 'render', ux: { required: true } } },
     ]);
     const spec = vs.listSpecTasks(vs.getOpenDraft().version).find(task => task.id === 'root');
     assert.equal(spec.ux.required, true);

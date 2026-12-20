@@ -59,7 +59,7 @@ export function gateSignature(spec) {
     parentId: spec.parentId ?? null,
     executionMode: spec.executionMode ?? null,
     dependsOn: [...(spec.dependsOn ?? [])].sort(),
-    interfaceIds: [...(spec.interfaceIds ?? [])].sort(),
+    checkIds: [...(spec.checkIds ?? [])].sort(),
   });
 }
 
@@ -75,8 +75,8 @@ function fail(code, message, details = undefined) {
 // 2026-11-22): a patch names only the fields it changes, validated
 // against this schema; every other field of the existing spec is
 // preserved by construction.
-export const TASK_PATCH_FIELDS = ['taskKind', 'title', 'parentId', 'dependsOn', 'interfaceIds', 'featureId', 'intent', 'acceptanceCriteria', 'acceptanceCriterionIds', 'testStrategy', 'issueRefs', 'art', 'ux', 'mediaType', 'contract', 'executionMode', 'logicalRefs', 'milestoneId', 'unifiedTaskSchemaVersion', 'retirement'];
-export const CONTRACT_PATCH_FIELDS = ['nodeType', 'parentId', 'behavior', 'exportedInterfaces', 'integrationScenarios'];
+export const TASK_PATCH_FIELDS = ['taskKind', 'title', 'parentId', 'dependsOn', 'featureId', 'checkIds', 'intent', 'acceptanceCriteria', 'acceptanceCriterionIds', 'testStrategy', 'issueRefs', 'art', 'ux', 'mediaType', 'contract', 'executionMode', 'logicalRefs', 'milestoneId', 'unifiedTaskSchemaVersion', 'retirement'];
+export const CONTRACT_PATCH_FIELDS = ['nodeType', 'parentId', 'checks'];
 
 export class VersionedStore {
   #box = null;
@@ -466,9 +466,6 @@ export class VersionedStore {
         }
       }
     }
-    if (!Array.isArray(task.interfaceIds) || task.interfaceIds.length === 0) {
-      errors.push(`task ${id}: ART_TASK contract outputs must be carried in interfaceIds (one interface per output, exported by the owning feature contract)`);
-    }
   }
 
   #validateContract(contract, errors) {
@@ -477,29 +474,53 @@ export class VersionedStore {
     if (!id) errors.push('contract.id is required');
     const nodeType = contract.nodeType ?? contract.kind;
     if (!['feature', 'milestone'].includes(nodeType)) errors.push(`contract ${id ?? '?'}: nodeType must be feature|milestone`);
-    const scenarios = contract.integrationScenarios ?? [];
-    if (!Array.isArray(scenarios)) errors.push(`contract ${id}: integrationScenarios must be an array`);
-    if (nodeType === 'milestone') {
-      if (Array.isArray(contract.behavior) && contract.behavior.length) {
-        errors.push(`contract ${id}: milestone contracts must not carry behavior clauses`);
-      }
-    } else if (nodeType === 'feature') {
-      if (scenarios.length) {
-        scenarios.forEach((s, i) => {
-          if (!Array.isArray(s?.acceptanceCriteria) || !s.acceptanceCriteria.length) {
-            errors.push(`contract ${id}: integrationScenarios[${i}] requires acceptanceCriteria`);
-          }
-        });
+    if (nodeType === 'feature') {
+      const checks = contract.checks;
+      if (!Array.isArray(checks) || !checks.length) {
+        errors.push(`contract ${id}: feature requires a non-empty checks list [{id, text}] - how it is verified, from the user perspective`);
       } else {
-        const b = contract.behavior;
-        if (!Array.isArray(b) || !b.length || b.some(x => typeof x !== 'string' || !x.trim())) {
-          errors.push(`contract ${id}: leaf feature contracts require a non-empty behavior clause list`);
-        }
+        const seen = new Set();
+        checks.forEach((c, i) => {
+          if (!c || typeof c.id !== 'string' || !c.id.trim() || typeof c.text !== 'string' || !c.text.trim()) {
+            errors.push(`contract ${id}: checks[${i}] requires {id, text}`);
+          } else if (seen.has(c.id)) errors.push(`contract ${id}: duplicate check id ${c.id}`);
+          else seen.add(c.id);
+        });
       }
     }
   }
 
-  validateVersion(version, { requireUxDecision = false, requireArtContracts = false, requireUxDesignReference = false } = {}) {
+  // Feature completion is derived, never stored (owner model
+  // 2026-12-19): a check is done when a DONE task declaring it in
+  // checkIds passed review (reviewer checkUpdates in history may
+  // also mark it explicitly); a feature is complete exactly when
+  // all its checks are done.
+  featureCheckStatus(version) {
+    const contracts = this.listSpecContracts(version);
+    const tasks = this.listSpecTasks(version);
+    const execById = new Map(this.listExecTasks().filter(e => !e.embedded).map(e => [e.id, e.data ?? {}]));
+    const doneChecks = new Map();
+    for (const t of tasks) {
+      const exec = execById.get(t.id);
+      if (!exec || exec.state !== 'DONE' || !t.featureId) continue;
+      const set = doneChecks.get(t.featureId) ?? new Set();
+      for (const cid of t.checkIds ?? []) set.add(cid);
+      for (const h of exec.history ?? []) {
+        for (const u of h?.result?.checkUpdates ?? []) {
+          if (u?.status === 'done' && u.checkId) set.add(u.checkId);
+        }
+      }
+      doneChecks.set(t.featureId, set);
+    }
+    return contracts.filter(c => (c.nodeType ?? c.kind) === 'feature').map(c => {
+      const cid = c.id ?? c.nodeId;
+      const done = doneChecks.get(cid) ?? new Set();
+      const checks = (c.checks ?? []).map(ch => ({ id: ch.id, text: ch.text, done: done.has(ch.id) }));
+      return { featureId: cid, checks, complete: checks.length > 0 && checks.every(ch => ch.done) };
+    });
+  }
+
+  validateVersion(version, { requireUxDecision = false, requireArtContracts = false, requireUxDesignReference = false, requireCheckCoverage = false } = {}) {
     const errors = [];
     const tasks = this.listSpecTasks(version);
     const contracts = this.listSpecContracts(version);
@@ -656,17 +677,49 @@ export class VersionedStore {
       mark.set(id, 2);
     };
     for (const t of tasks) if (!retiredIds.has(t.id)) visit(t.id, []);
-    // contract refs: exported interface ids across this version's contracts
-    const exported = new Set();
-    for (const c of contracts) {
-      this.#validateContract(c, errors);
-      for (const x of c.exportedInterfaces ?? []) exported.add(typeof x === 'string' ? x : x?.id);
-      exported.add(c.id ?? c.nodeId);
-    }
+    for (const c of contracts) this.#validateContract(c, errors);
+    // Check coverage (owner model 2026-12-19): every feature check
+    // must be claimed by at least one live task's checkIds, and every
+    // claimed checkId must exist on the task's feature. This is the
+    // deterministic gate that replaces critic rounds.
+    const contractById0 = new Map(contracts.map(c => [c.id ?? c.nodeId, c]));
+    const claimed = new Map();
     for (const t of tasks) {
       if (retiredIds.has(t.id)) continue;
-      for (const iid of t.interfaceIds ?? []) {
-        if (!exported.has(iid)) errors.push(`task ${t.id}: interfaceId ${iid} is not exported by any contract in version ${version}`);
+      const feature = t.featureId != null ? contractById0.get(t.featureId) : null;
+      const validIds = new Set((feature?.checks ?? []).map(c => c.id));
+      for (const cid of t.checkIds ?? []) {
+        if (!feature) errors.push(`task ${t.id}: checkIds require featureId referencing a feature`);
+        else if (!validIds.has(cid)) errors.push(`task ${t.id}: checkId ${cid} is not a check of feature ${t.featureId}`);
+        else {
+          const set = claimed.get(t.featureId) ?? new Set();
+          set.add(cid); claimed.set(t.featureId, set);
+        }
+      }
+    }
+    if (requireCheckCoverage && tasks.some(t => !retiredIds.has(t.id))) {
+      for (const c of contracts) {
+        if ((c.nodeType ?? c.kind) !== 'feature') continue;
+        const cid = c.id ?? c.nodeId;
+        for (const ch of c.checks ?? []) {
+          if (!claimed.get(cid)?.has(ch.id)) {
+            errors.push(`feature ${cid}: check ${ch.id} is not claimed by any task checkIds - plan a task that implements it or remove the check`);
+          }
+        }
+      }
+    }
+    // Flat milestones (owner model 2026-12-19): a milestone is a flat
+    // task list, never a tree. Milestone tasks have no milestone
+    // parent; delivery tasks parent directly under a milestone (or
+    // stand alone), never under another delivery task.
+    for (const t of tasks) {
+      if (retiredIds.has(t.id) || t.parentId == null) continue;
+      const parent = byId.get(t.parentId);
+      if (!parent) continue;
+      if (t.taskKind === 'MILESTONE_TASK' && parent.taskKind === 'MILESTONE_TASK') {
+        errors.push(`task ${t.id}: milestone tasks must not nest - milestones are a flat ordered list, use dependsOn for ordering`);
+      } else if (parent.taskKind !== 'MILESTONE_TASK') {
+        errors.push(`task ${t.id}: parentId ${t.parentId} is not a milestone - tasks form a flat list under their milestone, ordering via dependsOn`);
       }
     }
     // Two trees, kept separate (owner model, 2026-10-31): contracts form the

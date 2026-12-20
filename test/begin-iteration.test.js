@@ -295,7 +295,6 @@ test('manager.create gives a new project an ignore folder and default gitignore 
 });
 
 import { plannerPrompt } from '../src/v2/role-prompts.js';
-import { ensureInterfaceArtifactLayout } from '../src/v2/interface-contracts.js';
 
 test('begin-iteration archives the legacy planner artifacts bundle with the store snapshot', async () => {
   const { projectsRoot, workspace } = makeAdoptedProject();
@@ -312,9 +311,9 @@ test('begin-iteration archives the legacy planner artifacts bundle with the stor
   );
 });
 
-test('planner dependencies prompt never reads the disk bundle for DB-first projects', () => {
+test('planner decompose prompt never reads the disk bundle for DB-first projects', () => {
   const root = mkdtempSync(join(tmpdir(), 'ariad-deps-prompt-'));
-  const layout = ensureInterfaceArtifactLayout(root);
+  const layout = { artifactRoot: root, milestoneDir: root };
   writeFileSync(join(layout.milestoneDir, 'V2.1.json'), `${JSON.stringify({
     version: 1,
     nodeId: 'V2.1',
@@ -330,7 +329,7 @@ test('planner dependencies prompt never reads the disk bundle for DB-first proje
   const task = {
     id: 'planner:b:dependencies',
     projectId: 'demo',
-    input: { purpose: 'PLANNER_DEPENDENCIES', planningBatchId: 'b', requests: [] },
+    input: { purpose: 'PLANNER_DECOMPOSE', planningBatchId: 'b', requests: [] },
   };
   const store = { listTasks: () => [], getProject: () => null };
   // DB-first: the prompt is built for the draft flow and never touches

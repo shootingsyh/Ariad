@@ -120,7 +120,7 @@ test('the scheduler never dispatches a pending human gate', async () => {
   try {
     const issue = platformIssue(store);
     const { gate } = escalatePlatformIssue(store, issue);
-    store.createTask({ projectId: 'P', stage: 'developer', id: 't-delivery', taskKind: 'FEATURE_TASK', featureId: 'f1', dependsOn: [] });
+    store.createTask({ projectId: 'P', stage: 'developer', id: 't-delivery', taskKind: 'FEATURE_TASK', featureId: 'f1', checkIds: ['c1'], dependsOn: [] });
     const roles = new RoleRegistry();
     for (const stage of ['developer', 'tech_lead', 'pm']) {
       roles.register(stage, { prepare: () => ({ provider: 'fake' }), transition: () => ({ state: 'DONE' }) });

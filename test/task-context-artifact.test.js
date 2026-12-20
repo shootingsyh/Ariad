@@ -29,7 +29,7 @@ test('task context artifact deduplicates contracts, strips source snippets, and 
   };
   const task = {
     id: 'T1', title: 'Task', intent: 'do it', acceptanceCriteria: ['AC1'],
-    interfaceIds: ['I1'], logicalRefs: ['F1'], milestoneId: 'M1',
+    logicalRefs: ['F1'], milestoneId: 'M1',
     history: [
       { type: 'ROLE_RESULT', role: 'developer', outcome: 'PASS', summary: 'implemented', keyPoints: [], artifacts: [], result: { interfaceRealizations: [{ interfaceId: 'I1' }] } },
       { type: 'SYSTEM_INTERRUPTION', role: 'tester', failure: 'old transient failure' },
@@ -56,7 +56,7 @@ test('task artifact keeps stable fields before stage slots so later stages exten
     owningFeatures: [{ id: 'F1', interfaces: [{ id: 'I1', contract: { input: {}, output: {} }, binding: null }] }],
     referencedFeatureInterfaces: [], milestones: [], parentExpectations: [], milestoneUses: [],
   };
-  const base = { id: 'T2', title: 'Stable prefix', intent: 'x', acceptanceCriteria: ['AC1'], interfaceIds: ['I1'], logicalRefs: ['F1'], history: [] };
+  const base = { id: 'T2', title: 'Stable prefix', intent: 'x', acceptanceCriteria: ['AC1'], logicalRefs: ['F1'], history: [] };
   const before = JSON.stringify(buildTaskContextArtifact({ task: base, boundaryContext }));
   const afterDeveloper = JSON.stringify(buildTaskContextArtifact({
     task: { ...base, history: [{ type: 'ROLE_RESULT', role: 'developer', outcome: 'PASS', summary: 'done', keyPoints: [], artifacts: [], result: {} }] },
@@ -107,7 +107,7 @@ test('tester evidence-packaging seal repair explicitly forbids rerunning fresh t
 test('task context artifact falls back to role-result submissions when no boundary bindings exist', () => {
   const task = {
     id: 'T9', title: 'Sealed chain', intent: 'bind the interface', acceptanceCriteria: ['AC1'],
-    interfaceIds: [], logicalRefs: [],
+    logicalRefs: [],
     history: [
       { type: 'ROLE_RESULT', role: 'developer', outcome: 'PASS', summary: 'implemented', keyPoints: [], artifacts: [], result: { interfaceRealizations: [{ interfaceId: 'I9', anchors: [{ kind: 'symbol', file: 'src/x.gd', symbol: 'go', startLine: 3, endLine: 5, fileHash: 'abc123', status: 'VALID' }] }] } },
       { type: 'ROLE_RESULT', role: 'tester', outcome: 'PASS', summary: 'verified', keyPoints: [], artifacts: [], result: { criteria: [], interfaceVerifications: [{ interfaceId: 'I9', evidence: [{ type: 'log', detail: 'fresh run' }], anchors: [{ kind: 'range', file: 'tests/x.gd', startLine: 1, endLine: 9, status: 'VALID' }] }] } },

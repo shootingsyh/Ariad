@@ -106,20 +106,20 @@ test('draft validation rejects an unreadable acceptanceCriteria shape but accept
   store.createDraft({ createdBy: 'tl' });
   const contract = {
     id: 'feature.alpha', nodeType: 'feature',
-    exportedInterfaces: [{ id: 'alpha_api' }],
-    behavior: ['Alpha must charge before it can fire.'],
+    
+    checks: [{ id: 'c1', text: 'Alpha must charge before it can fire.' }],
   };
   assert.throws(
     () => store.applyTreeOps([
       { op: 'upsertContract', contract },
-      { op: 'upsertTask', task: { id: 'bad-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Bad', dependsOn: [], interfaceIds: [], acceptanceCriteria: 42 } },
+      { op: 'upsertTask', task: { id: 'bad-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Bad', dependsOn: [], acceptanceCriteria: 42 } },
     ]),
     err => JSON.stringify(err.details ?? err.message).includes('acceptanceCriteria'),
   );
   // The rejected call changed nothing; a string criterion applies cleanly.
   store.applyTreeOps([
     { op: 'upsertContract', contract },
-    { op: 'upsertTask', task: { id: 'str-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Str', dependsOn: [], interfaceIds: [], acceptanceCriteria: 'One prose criterion.' } },
+    { op: 'upsertTask', task: { id: 'str-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Str', dependsOn: [], acceptanceCriteria: 'One prose criterion.' } },
   ]);
   const draft = store.getOpenDraft();
   const tasks = store.listSpecTasks(draft.version);

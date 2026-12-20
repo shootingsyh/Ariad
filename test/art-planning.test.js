@@ -13,11 +13,11 @@ import path from 'node:path';
 import { projectDocsRoot, recordRequirementsApproval, recordUxDesignApproval } from '../src/v2/project-docs.js';
 import { plannerPrompt, criticPrompt } from '../src/v2/role-prompts.js';
 
-const MEDIA_CONTRACT = { id: 'media', nodeType: 'feature', behavior: ['Media assets exist.'], exportedInterfaces: ['art:A1:hero'] };
+const MEDIA_CONTRACT = { id: 'media', nodeType: 'feature', checks: [{ id: 'c1', text: 'Media assets exist.' }], };
 
 function artTaskSpec(overrides = {}) {
   return {
-    id: 'A1', taskKind: 'ART_TASK', featureId: 'media', title: 'Hero art', intent: 'Produce hero',
+    id: 'A1', taskKind: 'ART_TASK', featureId: 'media', checkIds: ['c1'], title: 'Hero art', intent: 'Produce hero',
     parentId: 'ROOT', dependsOn: [], acceptanceCriteria: ['hero matches contract'],
     mediaType: 'image',
     contract: {
@@ -27,7 +27,7 @@ function artTaskSpec(overrides = {}) {
       }],
       inputs: [], consumers: ['T-consumer'],
     },
-    interfaceIds: ['art:A1:hero'],
+    
     ...overrides,
   };
 }
@@ -47,7 +47,7 @@ function buildStore(t, tasks) {
 }
 
 const CONSUMER = {
-  id: 'T-consumer', taskKind: 'FEATURE_TASK', featureId: 'media', title: 'Integrate hero',
+  id: 'T-consumer', taskKind: 'FEATURE_TASK', featureId: 'media', checkIds: ['c1'], title: 'Integrate hero',
   intent: 'Integrate', parentId: 'ROOT', dependsOn: ['A1'], acceptanceCriteria: ['hero on screen'], testStrategy: 'screenshot review',
 };
 
@@ -67,7 +67,6 @@ test('art contract gate rejects incomplete contracts with named defects', (t) =>
     [{ contract: { outputs: [{ path: 'a.png', format: 'png', dimensions: { width: 1, height: 1 }, acceptancePoints: [] }], inputs: [], consumers: ['T-consumer'] } }, /acceptancePoints must name at least one point/],
     [{ contract: { outputs: [{ path: 'a.png', format: 'png', dimensions: { width: 1, height: 1 }, acceptancePoints: ['x'] }], inputs: [], consumers: [] } }, /consumers must name at least one consuming task/],
     [{ contract: { outputs: [{ path: 'a.png', format: 'png', dimensions: { width: 1, height: 1 }, acceptancePoints: ['x'] }], inputs: [], consumers: ['T-ghost'] } }, /not a task in this version/],
-    [{ interfaceIds: [] }, /carried in interfaceIds/],
   ];
   for (const [overrides, pattern] of cases) {
     const { vs, version } = buildStore(t, [artTaskSpec(overrides), CONSUMER]);
@@ -85,7 +84,7 @@ test('art contract gate requires consumers wired with dependsOn and rejects prod
   assert.ok(errors.some(error => /does not depend on this ART_TASK/.test(error)), errors.join('; '));
 
   const legacy = {
-    id: 'T-legacy', taskKind: 'FEATURE_TASK', featureId: 'media', title: 'Legacy art carrier',
+    id: 'T-legacy', taskKind: 'FEATURE_TASK', featureId: 'media', checkIds: ['c1'], title: 'Legacy art carrier',
     intent: 'Old shape', parentId: 'ROOT', dependsOn: [], acceptanceCriteria: ['assets ready'],
     testStrategy: 'review', art: { required: true, media: ['image'], deliverables: ['x.png'] },
   };
@@ -97,7 +96,7 @@ test('art contract gate requires consumers wired with dependsOn and rejects prod
 
 test('audio and video contracts accept duration in place of dimensions', (t) => {
   const audio = artTaskSpec({
-    id: 'A2', mediaType: 'audio', interfaceIds: ['art:A1:hero'],
+    id: 'A2', mediaType: 'audio', 
     contract: {
       outputs: [{ path: 'assets/theme.ogg', format: 'ogg', duration: 90, acceptancePoints: ['loops cleanly'] }],
       inputs: [], consumers: ['T-consumer'],
@@ -108,7 +107,7 @@ test('audio and video contracts accept duration in place of dimensions', (t) => 
   assert.deepEqual(vs.validateVersion(version, { requireArtContracts: true }), []);
 
   const noDuration = artTaskSpec({
-    id: 'A2', mediaType: 'audio', interfaceIds: ['art:A1:hero'],
+    id: 'A2', mediaType: 'audio', 
     contract: {
       outputs: [{ path: 'assets/theme.ogg', format: 'ogg', acceptancePoints: ['loops cleanly'] }],
       inputs: [], consumers: ['T-consumer'],
@@ -129,11 +128,11 @@ test('promoted ART_TASKs enter delivery at the artist stage', (t) => {
   t.after(() => { vs.close(); runtime.db.close(); rmSync(dir, { recursive: true, force: true }); });
   vs.createDraft({ createdBy: 'tl' });
   const plain = {
-    id: 'T-plain', taskKind: 'FEATURE_TASK', featureId: 'media', title: 'Plain', intent: 'Code',
+    id: 'T-plain', taskKind: 'FEATURE_TASK', featureId: 'media', checkIds: ['c1'], title: 'Plain', intent: 'Code',
     parentId: 'ROOT', dependsOn: [], acceptanceCriteria: ['works'], testStrategy: 'unit',
   };
   const legacyArt = {
-    id: 'T-legacy', taskKind: 'FEATURE_TASK', featureId: 'media', title: 'Legacy', intent: 'Old shape',
+    id: 'T-legacy', taskKind: 'FEATURE_TASK', featureId: 'media', checkIds: ['c1'], title: 'Legacy', intent: 'Old shape',
     parentId: 'ROOT', dependsOn: [], acceptanceCriteria: ['assets'], testStrategy: 'review',
     art: { required: true, media: ['image'], deliverables: ['x.png'] },
   };

@@ -59,11 +59,11 @@ test('task fields: a state-db reference in any authored field is found', () => {
 
 const CONTRACT = {
   id: 'feature.alpha', nodeType: 'feature',
-  exportedInterfaces: [{ id: 'alpha_api' }],
-  behavior: ['Alpha must charge before it can fire.'],
+  
+  checks: [{ id: 'c1', text: 'Alpha must charge before it can fire.' }],
 };
-const M = { id: 'm-1', taskKind: 'MILESTONE_TASK', title: 'Milestone one', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
-const F = { id: 'f-1', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Feature leaf', parentId: 'm-1', dependsOn: [], interfaceIds: ['alpha_api'], executionMode: 'direct' };
+const M = { id: 'm-1', taskKind: 'MILESTONE_TASK', title: 'Milestone one', parentId: null, dependsOn: [], executionMode: 'direct' };
+const F = { id: 'f-1', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Feature leaf', parentId: 'm-1', dependsOn: [], executionMode: 'direct' };
 
 function makeFacade(t) {
   const dir = mkdtempSync(join(tmpdir(), 'ariad-sdb-'));

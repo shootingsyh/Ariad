@@ -221,7 +221,7 @@ test('task queries filter by state and by flow', () => {
   const store = new SQLiteV2Store(path.join(dir, 'state.db'));
   try {
     store.createProject({ id: 'p1', spec: 'test', workspace: dir });
-    const base = { projectId: 'p1', taskKind: 'FEATURE_TASK', stage: 'developer', title: 't', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
+    const base = { projectId: 'p1', taskKind: 'FEATURE_TASK', stage: 'developer', title: 't', parentId: null, dependsOn: [], executionMode: 'direct' };
     store.createTask({ ...base, id: 't-working', state: 'WORKING' });
     store.createTask({ ...base, id: 't-ready', state: 'READY' });
     store.createTask({ ...base, id: 't-done', state: 'DONE' });

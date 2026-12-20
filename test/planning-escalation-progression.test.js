@@ -7,7 +7,6 @@ import { SQLiteV2Store } from '../src/v2/sqlite-store.js';
 import { createDefaultV2Roles } from '../src/v2/default-roles.js';
 import { executorTransitionFromResult } from '../src/v2/role-executor-transition.js';
 import { RoleResultDispatcher } from '../src/v2/role-result-dispatcher.js';
-import { ensureInterfaceArtifactLayout } from '../src/v2/interface-contracts.js';
 
 // Escalation whitelist, executor layer: planning-stage failures retry at
 // the tech lead, then route to the project debugger, and only a terminal

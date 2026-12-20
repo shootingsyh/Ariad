@@ -80,7 +80,7 @@ function phaseValidatorSetup({ withDraft = true } = {}) {
     vs.initProject('P');
     vs.createDraft({ createdBy: 'tl' });
     vs.applyTreeOps([
-      { op: 'upsertContract', contract: { id: 'feature.alpha', nodeType: 'feature', behavior: ['Alpha behaves.'] } },
+      { op: 'upsertContract', contract: { id: 'feature.alpha', nodeType: 'feature', checks: [{ id: 'c1', text: 'Alpha behaves.' }] } },
     ]);
     vs.close();
   }

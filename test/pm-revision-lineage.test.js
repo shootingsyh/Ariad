@@ -21,8 +21,8 @@ import { plannerPrompt, criticPrompt } from '../src/v2/role-prompts.js';
 // draft in place, and the store refuses to discard a named revision
 // base.
 
-const CONTRACT = { id: 'feature.alpha', nodeType: 'feature', exportedInterfaces: [{ id: 'alpha_api' }], behavior: ['Alpha behaves.'] };
-const TASK_A = { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Alpha task', executionMode: 'direct' };
+const CONTRACT = { id: 'feature.alpha', nodeType: 'feature', checks: [{ id: 'c1', text: 'Alpha behaves.' }] };
+const TASK_A = { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Alpha task', executionMode: 'direct' };
 
 function execSql(dbPath, sql, params = []) {
   const db = new DatabaseSync(dbPath);

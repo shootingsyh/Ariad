@@ -36,8 +36,8 @@ test('plan validator PASS result is a stub; the reviewer payload carries the dif
   vs.initProject('P');
   vs.createDraft({ createdBy: 'tl' });
   vs.applyTreeOps([
-    { op: 'upsertContract', contract: { id: 'feature.alpha', nodeType: 'feature', exportedInterfaces: [{ id: 'alpha_api' }], behavior: ['Alpha behaves.'] } },
-    { op: 'upsertTask', task: { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Alpha task', acceptanceCriteria: ['Alpha does the thing, all three variants'], executionMode: 'direct' } },
+    { op: 'upsertContract', contract: { id: 'feature.alpha', nodeType: 'feature', checks: [{ id: 'c1', text: 'Alpha behaves.' }] } },
+    { op: 'upsertTask', task: { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Alpha task', acceptanceCriteria: ['Alpha does the thing, all three variants'], executionMode: 'direct' } },
   ]);
   vs.close();
   const store = { filePath: dbPath, getProject: () => ({ id: 'P', versionedTree: true, workspace: dir, goal: 'G', mode: 'STANDARD' }) };

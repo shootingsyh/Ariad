@@ -23,12 +23,12 @@ function makeStore(t) {
 
 const CONTRACT = {
   id: 'feature.alpha', nodeType: 'feature',
-  exportedInterfaces: [{ id: 'alpha_api' }],
-  behavior: ['Alpha must charge before it can fire.'],
+  
+  checks: [{ id: 'c1', text: 'Alpha must charge before it can fire.' }],
 };
 const TASK_A = {
-  id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Alpha task',
-  parentId: null, dependsOn: [], interfaceIds: ['alpha_api'], executionMode: 'direct',
+  id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Alpha task',
+  parentId: null, dependsOn: [], executionMode: 'direct',
   intent: 'Build alpha.', acceptanceCriteria: ['Alpha fires', 'Alpha recharges'], testStrategy: 'unit',
 };
 
@@ -92,14 +92,13 @@ test('patchContract merges into the existing contract', (t) => {
   const store = makeStore(t);
   seedV1(store);
   store.createDraft({ createdBy: 'tl' });
-  store.applyTreeOps([{ op: 'patchContract', contractId: 'feature.alpha', set: { behavior: ['Alpha charges, then fires twice.'] } }]);
+  store.applyTreeOps([{ op: 'patchContract', contractId: 'feature.alpha', set: { checks: [{ id: 'c1', text: 'Alpha charges, then fires twice.' }] } }]);
   const diff = store.diffDraft();
   assert.deepEqual(diff.contracts.changed, ['feature.alpha']);
-  assert.deepEqual(diff.detail.contracts['feature.alpha'].behavior.to, ['Alpha charges, then fires twice.']);
+  assert.deepEqual(diff.detail.contracts['feature.alpha'].checks.to, [{ id: 'c1', text: 'Alpha charges, then fires twice.' }]);
   store.promoteDraft({ approvedBy: 'pm' });
   const contract = store.listSpecContracts(store.getProdVersion()).find(c => c.id === 'feature.alpha');
-  assert.deepEqual(contract.behavior, ['Alpha charges, then fires twice.']);
-  assert.deepEqual(contract.exportedInterfaces, [{ id: 'alpha_api' }]);
+  assert.deepEqual(contract.checks, [{ id: 'c1', text: 'Alpha charges, then fires twice.' }]);
 });
 
 test('promotion refuses an empty diff (a draft identical to prod lands nothing)', (t) => {

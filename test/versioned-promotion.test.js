@@ -10,12 +10,12 @@ import { recordRequirementsApproval } from '../src/v2/project-docs.js';
 
 const CONTRACT = {
   id: 'feature.alpha', nodeType: 'feature',
-  exportedInterfaces: [{ id: 'alpha_api' }],
-  behavior: ['Alpha must charge before it can fire.'],
+  
+  checks: [{ id: 'c1', text: 'Alpha must charge before it can fire.' }],
 };
-const A = { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Alpha task', parentId: null, dependsOn: [], interfaceIds: ['alpha_api'], executionMode: 'direct' };
-const B = { id: 'b-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Beta task', parentId: null, dependsOn: ['a-task'], interfaceIds: [], executionMode: 'direct' };
-const C = { id: 'c-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Gamma task', parentId: null, dependsOn: ['b-task'], interfaceIds: [], executionMode: 'direct' };
+const A = { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Alpha task', parentId: null, dependsOn: [], executionMode: 'direct' };
+const B = { id: 'b-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Beta task', parentId: null, dependsOn: ['a-task'], executionMode: 'direct' };
+const C = { id: 'c-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Gamma task', parentId: null, dependsOn: ['b-task'], executionMode: 'direct' };
 
 function makeStores(t) {
   const dir = mkdtempSync(join(tmpdir(), 'ariad-vp-'));

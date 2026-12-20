@@ -45,7 +45,7 @@ export function promoteVersionedDraft({ versionedStore, workspace = null, approv
   // ART_TASK contract to cite it.
   const uxGateApplies = Boolean(workspace) && docsRegimeAdopted(workspace) && (artPipelineEnabled || uxReviewEnabled);
   const uxStatus = uxGateApplies ? uxDesignStatus(workspace) : { exists: false, approved: false };
-  const validationErrors = versionedStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled, requireUxDesignReference: uxStatus.approved });
+  const validationErrors = versionedStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled, requireUxDesignReference: uxStatus.approved, requireCheckCoverage: true });
   if (uxGateApplies && !uxStatus.approved) {
     const draftHasArt = versionedStore.listSpecTasks(draft.version).some(t => t.taskKind === 'ART_TASK');
     if (draftHasArt && !uxStatus.exists) {

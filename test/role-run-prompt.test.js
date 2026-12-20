@@ -95,7 +95,7 @@ test('standalone role prompt carries durable interface seal feedback into the ne
       history: [{
         type: 'INTERFACE_SEAL_FAILED',
         role: 'interface_seal',
-        featureId: 'project',
+        featureId: 'project', checkIds: ['c1'],
         failures: [{
           interfaceId: 'project-run',
           reason: 'MISSING_REALIZATION_BINDING',

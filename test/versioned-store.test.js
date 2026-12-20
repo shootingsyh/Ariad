@@ -15,11 +15,10 @@ function makeStore(t) {
 
 const FEATURE_CONTRACT = {
   id: 'feature.alpha', nodeType: 'feature',
-  exportedInterfaces: [{ id: 'alpha_api' }],
-  behavior: ['Alpha must charge before it can fire.'],
+  checks: [{ id: 'c1', text: 'user sees alpha charge before it can fire' }],
 };
-const TASK_A = { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Alpha task', parentId: null, dependsOn: [], interfaceIds: ['alpha_api'], executionMode: 'direct' };
-const TASK_B = { id: 'b-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Beta task', parentId: null, dependsOn: ['a-task'], interfaceIds: [], executionMode: 'direct' };
+const TASK_A = { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Alpha task', parentId: null, dependsOn: [], checkIds: ['c1'], executionMode: 'direct' };
+const TASK_B = { id: 'b-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Beta task', parentId: null, dependsOn: ['a-task'], executionMode: 'direct' };
 
 function seedV1(store) {
   store.createDraft({ createdBy: 'tl' });
@@ -53,7 +52,7 @@ test('an exec record without a stage still surfaces the developer stage', (t) =>
   assert.equal(store.getEffectiveTask('a-task').stage, 'developer');
 });
 
-const TASK_ART = { id: 'art-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Art task', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct', art: { required: true, media: ['image'], deliverables: ['title image'] } };
+const TASK_ART = { id: 'art-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Art task', parentId: null, dependsOn: [], executionMode: 'direct', art: { required: true, media: ['image'], deliverables: ['title image'] } };
 
 function seedArtV1(store) {
   store.createDraft({ createdBy: 'tl' });
@@ -121,23 +120,40 @@ test('invalid ops roll back the whole batch', (t) => {
   );
 });
 
-test('behavior layer: leaf feature needs behavior; milestone must not carry it; scenarios need AC', (t) => {
+test('checks layer: feature needs user-perspective checks with unique ids (owner model 2026-12-19)', (t) => {
   const store = makeStore(t);
   store.createDraft({ createdBy: 'tl' });
   assert.throws(
-    () => store.applyTreeOps([{ op: 'upsertContract', contract: { id: 'feature.bare', nodeType: 'feature', exportedInterfaces: [] } }]),
+    () => store.applyTreeOps([{ op: 'upsertContract', contract: { id: 'feature.bare', nodeType: 'feature' } }]),
     (e) => e.code === 'TREE_VALIDATION_FAILED',
   );
   assert.throws(
-    () => store.applyTreeOps([{ op: 'upsertContract', contract: { id: 'ms.one', nodeType: 'milestone', behavior: ['nope'] } }]),
+    () => store.applyTreeOps([{ op: 'upsertContract', contract: { id: 'feature.dup', nodeType: 'feature', checks: [{ id: 'c1', text: 'a' }, { id: 'c1', text: 'b' }] } }]),
     (e) => e.code === 'TREE_VALIDATION_FAILED',
   );
-  assert.throws(
-    () => store.applyTreeOps([{ op: 'upsertContract', contract: { id: 'feature.parent', nodeType: 'feature', exportedInterfaces: [], integrationScenarios: [{ id: 's1' }] } }]),
-    (e) => e.code === 'TREE_VALIDATION_FAILED',
-  );
-  const ok = store.applyTreeOps([{ op: 'upsertContract', contract: { id: 'feature.parent', nodeType: 'feature', exportedInterfaces: [], integrationScenarios: [{ id: 's1', acceptanceCriteria: ['parent holds'] }] } }]);
+  const ok = store.applyTreeOps([{ op: 'upsertContract', contract: { id: 'feature.parent', nodeType: 'feature', checks: [{ id: 'c1', text: 'user sees children work together' }] } }]);
   assert.equal(ok.applied, 1);
+});
+
+test('check coverage: every check claimed by a task; flat milestones enforced', (t) => {
+  const store = makeStore(t);
+  store.createDraft({ createdBy: 'tl' });
+  store.applyTreeOps([
+    { op: 'upsertContract', contract: { id: 'feature.alpha', nodeType: 'feature', checks: [{ id: 'c1', text: 'user can do alpha' }] } },
+    { op: 'upsertTask', task: { id: 'm1', taskKind: 'MILESTONE_TASK', title: 'M1', parentId: null, dependsOn: [] } },
+  ]);
+  store.applyTreeOps([{ op: 'upsertTask', task: { id: 't1', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'T1', parentId: 'm1', dependsOn: [] } }]);
+  assert.ok(store.validateVersion(1, { requireCheckCoverage: true }).some(d => d.includes('not claimed')));
+  assert.throws(
+    () => store.applyTreeOps([{ op: 'upsertTask', task: { id: 'm2', taskKind: 'MILESTONE_TASK', title: 'M2', parentId: 'm1', dependsOn: [] } }]),
+    (e) => e.code === 'TREE_VALIDATION_FAILED' && e.details.some(d => d.includes('flat')),
+  );
+  const ok = store.applyTreeOps([{ op: 'patchTask', taskId: 't1', set: { checkIds: ['c1'] } }]);
+  assert.equal(ok.applied, 1);
+  store.promoteDraft({ approvedBy: 'pm' });
+  assert.equal(store.featureCheckStatus(1)[0].complete, false);
+  store.upsertExecTask({ id: 't1', projectId: 'proj', state: 'DONE', stage: 'reviewer', history: [] });
+  assert.equal(store.featureCheckStatus(1)[0].complete, true);
 });
 
 test('promotion guards: DONE gate signature frozen, text drift allowed, in-flight defers', (t) => {
@@ -190,20 +206,20 @@ test('two trees: featureId is required and must reference a feature node', (t) =
   assert.throws(
     () => store.applyTreeOps([
       { op: 'upsertContract', contract: FEATURE_CONTRACT },
-      { op: 'upsertTask', task: { id: 'no-ref', taskKind: 'FEATURE_TASK', title: 'No ref', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' } },
+      { op: 'upsertTask', task: { id: 'no-ref', taskKind: 'FEATURE_TASK', title: 'No ref', parentId: null, dependsOn: [], executionMode: 'direct' } },
     ]),
     err => err.code === 'TREE_VALIDATION_FAILED' && err.details.some(d => d.includes('featureId')),
   );
   store.applyTreeOps([{ op: 'upsertContract', contract: FEATURE_CONTRACT }]);
   assert.throws(
     () => store.applyTreeOps([
-      { op: 'upsertTask', task: { id: 'bad-ref', taskKind: 'FEATURE_TASK', featureId: 'feature.missing', title: 'Bad ref', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' } },
+      { op: 'upsertTask', task: { id: 'bad-ref', taskKind: 'FEATURE_TASK', featureId: 'feature.missing', checkIds: ['c1'], title: 'Bad ref', parentId: null, dependsOn: [], executionMode: 'direct' } },
     ]),
     err => err.code === 'TREE_VALIDATION_FAILED' && err.details.some(d => d.includes('feature.missing')),
   );
   assert.throws(
     () => store.applyTreeOps([
-      { op: 'upsertTask', task: { id: 'ms', taskKind: 'MILESTONE_TASK', featureId: 'feature.alpha', title: 'Milestone', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' } },
+      { op: 'upsertTask', task: { id: 'ms', taskKind: 'MILESTONE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Milestone', parentId: null, dependsOn: [], executionMode: 'direct' } },
     ]),
     err => err.code === 'TREE_VALIDATION_FAILED' && err.details.some(d => d.includes('must not carry featureId')),
   );
@@ -212,15 +228,15 @@ test('two trees: featureId is required and must reference a feature node', (t) =
 test('feature tree: contract parentId builds a hierarchy and rejects dangling parents and cycles', (t) => {
   const store = makeStore(t);
   store.createDraft({ createdBy: 'tl' });
-  const parent = { id: 'feature.sys', nodeType: 'feature', exportedInterfaces: [], integrationScenarios: [{ id: 's', acceptanceCriteria: ['sys holds'] }] };
-  const child = { id: 'feature.sys.sub', nodeType: 'feature', parentId: 'feature.sys', exportedInterfaces: [], behavior: ['Sub behaves.'] };
+  const parent = { id: 'feature.sys', nodeType: 'feature', checks: [{ id: 'c1', text: 'user sees sys hold together' }] };
+  const child = { id: 'feature.sys.sub', nodeType: 'feature', parentId: 'feature.sys', checks: [{ id: 'c1', text: 'Sub behaves.' }] };
   store.applyTreeOps([
     { op: 'upsertContract', contract: parent },
     { op: 'upsertContract', contract: child },
   ]);
   assert.throws(
     () => store.applyTreeOps([
-      { op: 'upsertContract', contract: { id: 'feature.orphan', nodeType: 'feature', parentId: 'feature.nope', exportedInterfaces: [], behavior: ['x'] } },
+      { op: 'upsertContract', contract: { id: 'feature.orphan', nodeType: 'feature', parentId: 'feature.nope', checks: [{ id: 'c1', text: 'x' }] } },
     ]),
     err => err.code === 'TREE_VALIDATION_FAILED' && err.details.some(d => d.includes('parentId feature.nope')),
   );
@@ -232,19 +248,17 @@ test('feature tree: contract parentId builds a hierarchy and rejects dangling pa
   );
 });
 
-test('effective tasks derive milestoneId from the task-tree parent chain', (t) => {
+test('effective tasks derive milestoneId from the flat milestone parent', (t) => {
   const store = makeStore(t);
   store.createDraft({ createdBy: 'tl' });
   store.applyTreeOps([
     { op: 'upsertContract', contract: FEATURE_CONTRACT },
-    { op: 'upsertTask', task: { id: 'm-root', taskKind: 'MILESTONE_TASK', title: 'Root', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' } },
-    { op: 'upsertTask', task: { id: 'm-child', taskKind: 'MILESTONE_TASK', title: 'Child', parentId: 'm-root', dependsOn: [], interfaceIds: [], executionMode: 'direct' } },
-    { op: 'upsertTask', task: { id: 'leaf', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Leaf', parentId: 'm-child', dependsOn: [], interfaceIds: [], executionMode: 'direct' } },
+    { op: 'upsertTask', task: { id: 'm-root', taskKind: 'MILESTONE_TASK', title: 'Root', parentId: null, dependsOn: [], executionMode: 'direct' } },
+    { op: 'upsertTask', task: { id: 'leaf', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Leaf', parentId: 'm-root', dependsOn: [], executionMode: 'direct' } },
   ]);
   store.promoteDraft({ approvedBy: 'pm' });
   const byId = new Map(store.effectiveTasks().map(x => [x.id, x]));
-  assert.equal(byId.get('leaf').milestoneId, 'm-child');
-  assert.equal(byId.get('m-child').milestoneId, 'm-child');
+  assert.equal(byId.get('leaf').milestoneId, 'm-root');
   assert.equal(byId.get('m-root').milestoneId, 'm-root');
 });
 

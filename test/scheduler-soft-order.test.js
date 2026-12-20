@@ -20,17 +20,17 @@ test('scheduler soft order: feature before integration before milestone, deeper 
   try {
     store.createProject({ id: 'P' });
     const base = { projectId: 'P', scope: 'delivery', stage: 'developer' };
-    store.createTask({ ...base, id: 't-deep', taskKind: 'FEATURE_TASK', featureId: 'f-leaf', dependsOn: [] });
-    store.createTask({ ...base, id: 't-shallow', taskKind: 'FEATURE_TASK', featureId: 'f-root', dependsOn: [] });
-    store.createTask({ ...base, id: 't-int', taskKind: 'INTEGRATION_TASK', featureId: 'f-mid', dependsOn: [] });
+    store.createTask({ ...base, id: 't-deep', taskKind: 'FEATURE_TASK', featureId: 'f-leaf', checkIds: ['c1'], dependsOn: [] });
+    store.createTask({ ...base, id: 't-shallow', taskKind: 'FEATURE_TASK', featureId: 'f-root', checkIds: ['c1'], dependsOn: [] });
+    store.createTask({ ...base, id: 't-int', taskKind: 'INTEGRATION_TASK', featureId: 'f-mid', checkIds: ['c1'], dependsOn: [] });
     store.createTask({ ...base, id: 't-ms', taskKind: 'MILESTONE_TASK', milestoneId: 'V1', dependsOn: [] });
     // t-sink is not runnable; it only lends downstream impact to t-int
     // and t-shallow, which the old impact-first order would dispatch
     // ahead of t-deep.
-    store.createTask({ ...base, id: 't-sink', taskKind: 'FEATURE_TASK', featureId: 'f-mid', dependsOn: ['t-int', 't-shallow'] });
+    store.createTask({ ...base, id: 't-sink', taskKind: 'FEATURE_TASK', featureId: 'f-mid', checkIds: ['c1'], dependsOn: ['t-int', 't-shallow'] });
     // Top tier and deepest feature, but its dependency is unfinished:
     // the soft order must never make it a candidate.
-    store.createTask({ ...base, id: 't-blocked', taskKind: 'FEATURE_TASK', featureId: 'f-leaf', dependsOn: ['t-int'] });
+    store.createTask({ ...base, id: 't-blocked', taskKind: 'FEATURE_TASK', featureId: 'f-leaf', checkIds: ['c1'], dependsOn: ['t-int'] });
     store.featureDepths = () => new Map([['f-root', 1], ['f-mid', 2], ['f-leaf', 3]]);
     const roles = new RoleRegistry();
     roles.register('developer', { prepare: () => ({ provider: 'fake' }), transition: () => ({ state: 'DONE' }) });

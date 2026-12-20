@@ -36,7 +36,7 @@ function makeStore() {
 test('pauseDelivery: a pending replan is claimed and planned while delivery dispatch waits', async () => {
   const { dir, store } = makeStore();
   try {
-    store.createTask({ projectId: 'P', scope: 'delivery', stage: 'developer', id: 't-delivery', taskKind: 'FEATURE_TASK', featureId: 'f1', dependsOn: [] });
+    store.createTask({ projectId: 'P', scope: 'delivery', stage: 'developer', id: 't-delivery', taskKind: 'FEATURE_TASK', featureId: 'f1', checkIds: ['c1'], dependsOn: [] });
     store.enqueuePlanningRequest({
       id: 'replan-1', projectId: 'P',
       request: { purpose: 'LOCAL_REPLAN', instruction: 'Defer the gated milestone.' },
@@ -59,7 +59,7 @@ test('pauseDelivery: a pending replan is claimed and planned while delivery disp
 test('pauseDelivery: without any planning work, a runnable delivery task simply waits', async () => {
   const { dir, store } = makeStore();
   try {
-    store.createTask({ projectId: 'P', scope: 'delivery', stage: 'developer', id: 't-delivery', taskKind: 'FEATURE_TASK', featureId: 'f1', dependsOn: [] });
+    store.createTask({ projectId: 'P', scope: 'delivery', stage: 'developer', id: 't-delivery', taskKind: 'FEATURE_TASK', featureId: 'f1', checkIds: ['c1'], dependsOn: [] });
     const scheduler = makeScheduler(store);
     const result = await scheduler.tick('P', { pauseDelivery: true });
     assert.deepEqual(result.started, []);
@@ -73,7 +73,7 @@ test('pauseDelivery: without any planning work, a runnable delivery task simply 
 test('control: without pauseDelivery the same delivery task dispatches', async () => {
   const { dir, store } = makeStore();
   try {
-    store.createTask({ projectId: 'P', scope: 'delivery', stage: 'developer', id: 't-delivery', taskKind: 'FEATURE_TASK', featureId: 'f1', dependsOn: [] });
+    store.createTask({ projectId: 'P', scope: 'delivery', stage: 'developer', id: 't-delivery', taskKind: 'FEATURE_TASK', featureId: 'f1', checkIds: ['c1'], dependsOn: [] });
     const scheduler = makeScheduler(store);
     const result = await scheduler.tick('P', {});
     assert.deepEqual(result.started, ['t-delivery']);

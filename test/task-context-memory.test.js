@@ -16,15 +16,15 @@ function makeWorkspace() {
   return { workspace, artifactRoot };
 }
 
-const TASK = { id: 'T1', title: 't', interfaceIds: ['iface-1'], logicalRefs: ['feat-1'], history: [] };
+const TASK = { id: 'T1', title: 't', featureId: 'feat-1', logicalRefs: ['feat-1'], history: [] };
 
-test('artifact injects memories bound to the task interfaces, features, and the task itself', () => {
+test('artifact injects memories bound to the task feature and the task itself', () => {
   const { workspace, artifactRoot } = makeWorkspace();
   const store = new ProjectMemoryStore(workspace);
-  store.remember({ text: 'Run the audio manifest test after data changes.', kind: 'lesson', bindings: [{ type: 'interface', id: 'iface-1' }] });
+  store.remember({ text: 'Run the audio manifest test after data changes.', kind: 'lesson', bindings: [{ type: 'feature', id: 'feat-1' }] });
   store.remember({ text: 'Full-clear evidence must start from a fresh save.', kind: 'constraint', bindings: [{ type: 'feature', id: 'feat-1' }] });
   store.remember({ text: 'Task-specific note.', kind: 'note', bindings: [{ type: 'task', id: 'T1' }] });
-  store.remember({ text: 'Unrelated interface lesson.', kind: 'lesson', bindings: [{ type: 'interface', id: 'iface-other' }] });
+  store.remember({ text: 'Unrelated interface lesson.', kind: 'lesson', bindings: [{ type: 'feature', id: 'feat-other' }] });
   store.close();
 
   const artifact = buildTaskContextArtifact({ task: TASK, boundaryContext: null, artifactRoot });
@@ -34,7 +34,7 @@ test('artifact injects memories bound to the task interfaces, features, and the 
   assert.ok(texts.some(t => t.includes('fresh save')));
   assert.ok(texts.some(t => t.includes('Task-specific')));
   assert.equal(texts.some(t => t.includes('Unrelated')), false);
-  assert.deepEqual(artifact.memories[0].bindings, [{ type: 'interface', id: 'iface-1' }]);
+  assert.deepEqual(artifact.memories[0].bindings, [{ type: 'feature', id: 'feat-1' }]);
 });
 
 test('no memory store yet: nothing injected and no store created as a side effect', () => {
@@ -51,7 +51,7 @@ test('injection is capped by count and by serialized size', () => {
     store.remember({
       text: `Lesson ${i}: ${'x'.repeat(300)}`,
       kind: 'lesson',
-      bindings: [{ type: 'interface', id: 'iface-1' }],
+      bindings: [{ type: 'feature', id: 'feat-1' }],
     });
   }
   store.close();
@@ -61,11 +61,11 @@ test('injection is capped by count and by serialized size', () => {
   assert.ok(artifact.memories.length >= 5, 'the cap still admits a useful number of memories');
 });
 
-test('project isolation: memories never cross into another project, even for the same interface id', () => {
+test('project isolation: memories never cross into another project, even for the same feature id', () => {
   const a = makeWorkspace();
   const b = makeWorkspace();
   const storeA = new ProjectMemoryStore(a.workspace);
-  storeA.remember({ text: 'Project A secret lesson about iface-1.', kind: 'lesson', bindings: [{ type: 'interface', id: 'iface-1' }] });
+  storeA.remember({ text: 'Project A secret lesson about feat-1.', kind: 'lesson', bindings: [{ type: 'feature', id: 'feat-1' }] });
   storeA.close();
 
   const artifactA = buildTaskContextArtifact({ task: TASK, boundaryContext: null, artifactRoot: a.artifactRoot });

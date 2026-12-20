@@ -10,11 +10,11 @@ import { promoteVersionedDraft } from '../src/v2/versioned-promotion.js';
 
 const CONTRACT = {
   id: 'feature.alpha', nodeType: 'feature',
-  exportedInterfaces: [{ id: 'alpha_api' }],
-  behavior: ['Alpha must charge before it can fire.'],
+  
+  checks: [{ id: 'c1', text: 'Alpha must charge before it can fire.' }],
 };
-const M = { id: 'm-1', taskKind: 'MILESTONE_TASK', title: 'Milestone one', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
-const F = { id: 'f-1', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Feature leaf', parentId: 'm-1', dependsOn: [], interfaceIds: ['alpha_api'], executionMode: 'direct' };
+const M = { id: 'm-1', taskKind: 'MILESTONE_TASK', title: 'Milestone one', parentId: null, dependsOn: [], executionMode: 'direct' };
+const F = { id: 'f-1', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Feature leaf', parentId: 'm-1', dependsOn: [], executionMode: 'direct' };
 
 function makeFacade(t) {
   const dir = mkdtempSync(join(tmpdir(), 'ariad-vts-'));
@@ -74,7 +74,7 @@ test('control tasks stay runtime-side; runtime-born delivery tasks become embedd
   facade.createControlFlow({ projectId: 'proj', flowId: 'batch-1', tasks: [{ id: 'plan-1', stage: 'pm', state: 'READY', title: 'Plan', input: { purpose: 'X' } }] });
   assert.ok(runtime.getTask('plan-1'));
   assert.equal(facade.getTask('plan-1').title, 'Plan');
-  facade.createTask({ id: 'fix-1', projectId: 'proj', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', stage: 'developer', state: 'READY', title: 'Runtime fix', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' });
+  facade.createTask({ id: 'fix-1', projectId: 'proj', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], stage: 'developer', state: 'READY', title: 'Runtime fix', parentId: null, dependsOn: [], executionMode: 'direct' });
   assert.equal(runtime.getTask('fix-1'), null);
   assert.equal(facade.getTask('fix-1').title, 'Runtime fix');
   assert.ok(facade.listTasksByScope('proj', 'delivery').some(x => x.id === 'fix-1'));
@@ -149,10 +149,10 @@ test('facade routes triaged fixes into the issue queue and resolves the issue on
 
 test('facade featureDepths: prod contract tree depths, root is 1', (t) => {
   const { seed, facade } = makeFacade(t);
-  const root = { id: 'feature.root', nodeType: 'feature', parentId: null, exportedInterfaces: [], behavior: ['Root behavior.'] };
-  const mid = { id: 'feature.mid', nodeType: 'feature', parentId: 'feature.root', exportedInterfaces: [], behavior: ['Mid behavior.'] };
-  const leaf = { id: 'feature.leaf', nodeType: 'feature', parentId: 'feature.mid', exportedInterfaces: [{ id: 'leaf_api' }], behavior: ['Leaf behavior.'] };
-  const task = { id: 'f-leaf-task', taskKind: 'FEATURE_TASK', featureId: 'feature.leaf', title: 'Leaf task', parentId: 'm-1', dependsOn: [], interfaceIds: ['leaf_api'], executionMode: 'direct' };
+  const root = { id: 'feature.root', nodeType: 'feature', parentId: null, checks: [{ id: 'c1', text: 'Root behavior.' }] };
+  const mid = { id: 'feature.mid', nodeType: 'feature', parentId: 'feature.root', checks: [{ id: 'c1', text: 'Mid behavior.' }] };
+  const leaf = { id: 'feature.leaf', nodeType: 'feature', parentId: 'feature.mid', checks: [{ id: 'c1', text: 'Leaf behavior.' }] };
+  const task = { id: 'f-leaf-task', taskKind: 'FEATURE_TASK', featureId: 'feature.leaf', checkIds: ['c1'], title: 'Leaf task', parentId: 'm-1', dependsOn: [], executionMode: 'direct' };
   seed.createDraft({ createdBy: 'tl' });
   seed.applyTreeOps([
     { op: 'upsertContract', contract: root },
@@ -160,6 +160,8 @@ test('facade featureDepths: prod contract tree depths, root is 1', (t) => {
     { op: 'upsertContract', contract: leaf },
     { op: 'upsertTask', task: M },
     { op: 'upsertTask', task },
+    { op: 'upsertTask', task: { id: 'i-root', taskKind: 'INTEGRATION_TASK', featureId: 'feature.root', checkIds: ['c1'], title: 'Root integration', parentId: 'm-1', dependsOn: ['f-leaf-task'], executionMode: 'direct' } },
+    { op: 'upsertTask', task: { id: 'i-mid', taskKind: 'INTEGRATION_TASK', featureId: 'feature.mid', checkIds: ['c1'], title: 'Mid integration', parentId: 'm-1', dependsOn: ['f-leaf-task'], executionMode: 'direct' } },
   ]);
   promoteVersionedDraft({ versionedStore: seed, approvedBy: 'pm' });
   const depths = facade.featureDepths('proj');

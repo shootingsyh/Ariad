@@ -15,12 +15,12 @@ function makeStore(t) {
 
 const FEATURE_CONTRACT = {
   id: 'feature.alpha', nodeType: 'feature',
-  exportedInterfaces: [{ id: 'alpha_api' }],
-  behavior: ['Alpha must charge before it can fire.'],
+  
+  checks: [{ id: 'c1', text: 'Alpha must charge before it can fire.' }],
 };
-const TASK_A = { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Alpha task', parentId: null, dependsOn: [], interfaceIds: ['alpha_api'], executionMode: 'direct' };
-const TASK_B = { id: 'b-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Beta task', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
-const TASK_C = { id: 'c-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Gamma task', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
+const TASK_A = { id: 'a-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Alpha task', parentId: null, dependsOn: [], executionMode: 'direct' };
+const TASK_B = { id: 'b-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Beta task', parentId: null, dependsOn: [], executionMode: 'direct' };
+const TASK_C = { id: 'c-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Gamma task', parentId: null, dependsOn: [], executionMode: 'direct' };
 
 function seedProtected(store) {
   store.createDraft({ createdBy: 'tl' });
@@ -107,8 +107,8 @@ test('a single violation keeps its legacy code and gains the violations list', (
   });
 });
 
-const TASK_D = { id: 'd-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Delta task', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
-const TASK_E = { id: 'e-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Epsilon task', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
+const TASK_D = { id: 'd-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Delta task', parentId: null, dependsOn: [], executionMode: 'direct' };
+const TASK_E = { id: 'e-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Epsilon task', parentId: null, dependsOn: [], executionMode: 'direct' };
 
 function seedStarted(store) {
   store.createDraft({ createdBy: 'tl' });
@@ -171,9 +171,9 @@ test('promotion cannot change the gate signature of a started task', (t) => {
   assert.equal(blockers[0].code, 'REVISE_STARTED_TASK');
 });
 
-const TASK_P = { id: 'p-milestone', taskKind: 'MILESTONE_TASK', title: 'Parent milestone', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
-const TASK_KID = { id: 'kid-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Protected child', parentId: 'p-milestone', dependsOn: [], interfaceIds: [], executionMode: 'direct' };
-const TASK_HEIR = { id: 'heir-milestone', taskKind: 'MILESTONE_TASK', title: 'Successor milestone', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct' };
+const TASK_P = { id: 'p-milestone', taskKind: 'MILESTONE_TASK', title: 'Parent milestone', parentId: null, dependsOn: [], executionMode: 'direct' };
+const TASK_KID = { id: 'kid-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Protected child', parentId: 'p-milestone', dependsOn: [], executionMode: 'direct' };
+const TASK_HEIR = { id: 'heir-milestone', taskKind: 'MILESTONE_TASK', title: 'Successor milestone', parentId: null, dependsOn: [], executionMode: 'direct' };
 
 function seedParentChild(store) {
   store.createDraft({ createdBy: 'tl' });

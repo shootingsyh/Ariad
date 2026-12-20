@@ -57,10 +57,10 @@ test('spec validation accepts an ART_TASK and retains its contract', () => {
     vs.initProject('art-proj');
     const draft = vs.createDraft({ createdBy: 'tl' });
     vs.applyTreeOps([
-      { op: 'upsertContract', contract: { id: 'media', nodeType: 'feature', behavior: ['Media assets exist.'], exportedInterfaces: ['art:A1:hero'] } },
+      { op: 'upsertContract', contract: { id: 'media', nodeType: 'feature', checks: [{ id: 'c1', text: 'Media assets exist.' }], } },
       { op: 'upsertTask', task: { id: 'ROOT', taskKind: 'MILESTONE_TASK', title: 'Root', intent: 'Finish', acceptanceCriteria: ['done'], testStrategy: 'review' } },
-      { op: 'upsertTask', task: { id: 'A1', taskKind: 'ART_TASK', featureId: 'media', title: 'Hero art', intent: 'Produce hero', parentId: 'ROOT', dependsOn: [], acceptanceCriteria: ['hero matches contract'], mediaType: 'image', contract: CONTRACT, interfaceIds: ['art:A1:hero'] } },
-      { op: 'upsertTask', task: { id: 'T-consumer', taskKind: 'FEATURE_TASK', featureId: 'media', title: 'Integrate hero', intent: 'Integrate', parentId: 'ROOT', dependsOn: ['A1'], acceptanceCriteria: ['hero on screen'], testStrategy: 'screenshot review' } },
+      { op: 'upsertTask', task: { id: 'A1', taskKind: 'ART_TASK', featureId: 'media', checkIds: ['c1'], title: 'Hero art', intent: 'Produce hero', parentId: 'ROOT', dependsOn: [], acceptanceCriteria: ['hero matches contract'], mediaType: 'image', contract: CONTRACT, } },
+      { op: 'upsertTask', task: { id: 'T-consumer', taskKind: 'FEATURE_TASK', featureId: 'media', checkIds: ['c1'], title: 'Integrate hero', intent: 'Integrate', parentId: 'ROOT', dependsOn: ['A1'], acceptanceCriteria: ['hero on screen'], testStrategy: 'screenshot review' } },
     ]);
     assert.deepEqual(vs.validateVersion(draft.version), []);
     const spec = vs.listSpecTasks(draft.version).find(task => task.id === 'A1');

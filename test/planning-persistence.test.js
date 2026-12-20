@@ -15,8 +15,8 @@ function makeStore(workspace) {
   vs.initProject('P');
   vs.createDraft({ createdBy: 'tech_lead' });
   vs.applyTreeOps([
-    { op: 'upsertContract', contract: { id: 'feature.ab', nodeType: 'feature', exportedInterfaces: [], behavior: ['AB behaves.'] } },
-    { op: 'upsertTask', task: { id: 'a.b', taskKind: 'FEATURE_TASK', featureId: 'feature.ab', title: 'Leaf', acceptanceCriteria: ['One.', 'Two.'] } },
+    { op: 'upsertContract', contract: { id: 'feature.ab', nodeType: 'feature', checks: [{ id: 'c1', text: 'AB behaves.' }] } },
+    { op: 'upsertTask', task: { id: 'a.b', taskKind: 'FEATURE_TASK', featureId: 'feature.ab', checkIds: ['c1'], title: 'Leaf', acceptanceCriteria: ['One.', 'Two.'] } },
   ]);
   return vs;
 }
@@ -84,8 +84,8 @@ test('spec export leaves tasks without criteria untouched (no AC-ID key)', () =>
   vs.initProject('P');
   vs.createDraft({ createdBy: 'tech_lead' });
   vs.applyTreeOps([
-    { op: 'createContract', contract: { id: 'feature.cd', nodeType: 'feature', exportedInterfaces: [], behavior: ['CD behaves.'] } },
-    { op: 'createTask', task: { id: 'c.d', taskKind: 'FEATURE_TASK', featureId: 'feature.cd', title: 'No criteria' } },
+    { op: 'createContract', contract: { id: 'feature.cd', nodeType: 'feature', checks: [{ id: 'c1', text: 'CD behaves.' }] } },
+    { op: 'createTask', task: { id: 'c.d', taskKind: 'FEATURE_TASK', featureId: 'feature.cd', checkIds: ['c1'], title: 'No criteria' } },
   ]);
   vs.promoteDraft({ approvedBy: 'pm' });
   const res = persistPlanningState({ workspace, db: vs.db, versionedStore: vs, node: 'promotion', now: new Date('2026-11-03T12:00:00.000Z') });

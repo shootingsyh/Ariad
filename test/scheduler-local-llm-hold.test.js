@@ -28,7 +28,7 @@ function fixture() {
   const mk = (id, extra = {}) => ({
     id, projectId: 'p', taskKind: 'MILESTONE_TASK', stage: 'developer', state: 'READY',
     milestoneId: 'A', executionMode: 'implementation', unifiedTaskSchemaVersion: 1,
-    dependsOn: [], interfaceIds: ['iface'], input: { interfaceIds: ['iface'], milestoneId: 'A' }, history: [], ...extra,
+    dependsOn: [], input: { milestoneId: 'A' }, history: [], ...extra,
   });
   const roles = new RoleRegistry();
   for (const role of ['developer', 'reviewer', 'tester', 'reviewer']) roles.register(role, {
@@ -153,7 +153,7 @@ test('an interrupted holder releases the local model and a rival can start', asy
     assert.equal(knocked.history.at(-1).type, 'SYSTEM_INTERRUPTION');
     assert.equal(fx.store.getProject('p').localLlmHolderTaskId, null);
 
-    fx.store.createTask(fx.mk('rival', { queue: 'issue', input: { interfaceIds: ['iface'], milestoneId: 'A', queue: 'issue' } }));
+    fx.store.createTask(fx.mk('rival', { queue: 'issue', input: { milestoneId: 'A', queue: 'issue' } }));
     const started = await fx.scheduler.tick('p');
     // With two slots the rival starts first (issue queue outranks) and
     // the interrupted holder retries alongside it in the second slot.

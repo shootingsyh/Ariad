@@ -15,12 +15,12 @@ function makeStore(t) {
 
 const FEATURE_CONTRACT = {
   id: 'feature.alpha', nodeType: 'feature',
-  exportedInterfaces: [{ id: 'alpha_api' }],
-  behavior: ['Alpha must charge before it can fire.'],
+  
+  checks: [{ id: 'c1', text: 'Alpha must charge before it can fire.' }],
 };
 const mkTask = (id, extra = {}) => ({
-  id, taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: `${id} title`,
-  parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct', ...extra,
+  id, taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: `${id} title`,
+  parentId: null, dependsOn: [], executionMode: 'direct', ...extra,
 });
 
 function seed(store, execStates) {
@@ -144,16 +144,16 @@ test('retirement cannot smuggle a gate-signature change on the retired task', (t
 // consumer dangles, wiring a live consumer strands it - so the
 // draft froze at final-validate with no legal repair.
 
-const ART_CONTRACT = { id: 'media', nodeType: 'feature', behavior: ['Media assets exist.'], exportedInterfaces: ['art:A1:hero'] };
+const ART_CONTRACT = { id: 'media', nodeType: 'feature', checks: [{ id: 'c1', text: 'Media assets exist.' }], };
 const artTask = (extra = {}) => ({
-  id: 'A1', taskKind: 'ART_TASK', featureId: 'media', title: 'Hero art', intent: 'Produce hero',
+  id: 'A1', taskKind: 'ART_TASK', featureId: 'media', checkIds: ['c1'], title: 'Hero art', intent: 'Produce hero',
   parentId: null, dependsOn: [], acceptanceCriteria: ['hero matches contract'],
   mediaType: 'image',
   contract: {
     outputs: [{ path: 'assets/hero.png', format: 'png', dimensions: { width: 512, height: 512 }, styleReferences: ['brief.md'], acceptancePoints: ['opaque background'] }],
     inputs: [], consumers: ['T-gone'],
   },
-  interfaceIds: ['art:A1:hero'],
+  
   ...extra,
 });
 const ALL_GATES = { requireUxDecision: true, requireArtContracts: true, requireUxDesignReference: true };

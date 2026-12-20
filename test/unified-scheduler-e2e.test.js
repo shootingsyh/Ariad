@@ -126,7 +126,7 @@ test('unified scheduler ages a long-waiting runnable task ahead of higher-impact
     const mkTask = (id, deps, createdAt) => ({
       id, projectId: 'aging', taskKind: 'MILESTONE_TASK', stage: 'developer', state: 'READY',
       milestoneId: 'A', parentId: null, executionMode: 'implementation', unifiedTaskSchemaVersion: 1,
-      dependsOn: deps, interfaceIds: ['iface'], input: { interfaceIds: ['iface'], milestoneId: 'A' },
+      dependsOn: deps, input: { milestoneId: 'A' },
       history: [], createdAt,
     });
     store.createTask(mkTask('small', [], old));

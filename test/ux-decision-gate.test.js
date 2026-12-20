@@ -16,12 +16,12 @@ function makeStore(t) {
 
 const FEATURE_CONTRACT = {
   id: 'feature.alpha', nodeType: 'feature',
-  exportedInterfaces: [{ id: 'alpha_api' }],
-  behavior: ['Alpha must charge before it can fire.'],
+  
+  checks: [{ id: 'c1', text: 'Alpha must charge before it can fire.' }],
 };
-const TASK_PLAIN = { id: 'plain-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Plain task', parentId: null, dependsOn: [], interfaceIds: ['alpha_api'], executionMode: 'direct' };
-const TASK_UX_FALSE = { id: 'logic-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Logic task', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct', ux: { required: false } };
-const TASK_UX_TRUE = { id: 'visual-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', title: 'Visual task', parentId: null, dependsOn: [], interfaceIds: [], executionMode: 'direct', ux: { required: true } };
+const TASK_PLAIN = { id: 'plain-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Plain task', parentId: null, dependsOn: [], executionMode: 'direct' };
+const TASK_UX_FALSE = { id: 'logic-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Logic task', parentId: null, dependsOn: [], executionMode: 'direct', ux: { required: false } };
+const TASK_UX_TRUE = { id: 'visual-task', taskKind: 'FEATURE_TASK', featureId: 'feature.alpha', checkIds: ['c1'], title: 'Visual task', parentId: null, dependsOn: [], executionMode: 'direct', ux: { required: true } };
 
 function openDraftWith(store, tasks) {
   store.createDraft({ createdBy: 'tl' });

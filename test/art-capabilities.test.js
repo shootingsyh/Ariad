@@ -26,9 +26,9 @@ test('art tasks declare media capabilities and retain art planning metadata', ()
     vs.initProject('art-proj');
     vs.createDraft({ createdBy: 'tl' });
     vs.applyTreeOps([
-      { op: 'upsertContract', contract: { id: 'media', nodeType: 'feature', behavior: ['Media assets exist.'] } },
+      { op: 'upsertContract', contract: { id: 'media', nodeType: 'feature', checks: [{ id: 'c1', text: 'Media assets exist.' }] } },
       { op: 'upsertTask', task: { id: 'ROOT', taskKind: 'MILESTONE_TASK', title: 'Root', intent: 'Finish', acceptanceCriteria: ['done'], testStrategy: 'review' } },
-      { op: 'upsertTask', task: { id: 'T1', taskKind: 'FEATURE_TASK', featureId: 'media', title: 'Media', intent: 'Create media', parentId: 'ROOT', dependsOn: [], acceptanceCriteria: ['assets ready'], testStrategy: 'screenshot and audio review', art } },
+      { op: 'upsertTask', task: { id: 'T1', taskKind: 'FEATURE_TASK', featureId: 'media', checkIds: ['c1'], title: 'Media', intent: 'Create media', parentId: 'ROOT', dependsOn: [], acceptanceCriteria: ['assets ready'], testStrategy: 'screenshot and audio review', art } },
     ]);
     const spec = vs.listSpecTasks(vs.getOpenDraft().version).find(task => task.id === 'T1');
     assert.deepEqual(spec.art, art);
