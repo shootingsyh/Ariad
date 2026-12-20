@@ -51,21 +51,6 @@ export function plannerFlowTasks(batchId, requests) {
   const hasLocalReplan = requests.some(item => item?.request?.purpose === 'LOCAL_REPLAN');
 
   const tasks = [];
-  if (featurePass) {
-    // One TL pass authors the whole feature tree (functional and
-    // non-functional together) with each feature's user-perspective
-    // check list, generated from the approved requirements.
-    tasks.push({
-      id: ids.features,
-      stage: 'tech_lead',
-      ...common,
-      input: {
-        ...common.input,
-        purpose: 'PLANNER_FEATURES',
-        requests: structuredClone(requests),
-      },
-    });
-  }
   if (hasLocalReplan) {
     // PM first: classify requirements vs implementation change and
     // settle any requirements wording (with human approval) before
@@ -82,7 +67,6 @@ export function plannerFlowTasks(batchId, requests) {
     });
   }
   const decomposeDependsOn = [
-    ...(featurePass ? [ids.features] : []),
     ...(hasLocalReplan ? [ids.requirementsDelta] : []),
   ];
   tasks.push({

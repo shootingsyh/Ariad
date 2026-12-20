@@ -205,8 +205,13 @@ export function plannerPrompt({ store, project, task, artifactRoot, artPipelineE
     const issueRequests = (task.input?.requests ?? []).filter(item => item?.request?.purpose === 'TRIAGE_AND_ASSIGN_ISSUE');
     const replanRequests = (task.input?.requests ?? []).filter(item => item?.request?.purpose === 'LOCAL_REPLAN');
     const revisionRequests = (task.input?.requests ?? []).filter(item => item?.request?.purpose === 'PM_PLAN_REVISION');
+    const initialRequests = (task.input?.requests ?? []).filter(item => ['INITIAL_PLAN','UPDATE_DELIVERY_PLAN'].includes(item?.request?.purpose));
     return [
       buildTechLeadPrompt({ projectContext: context, schema: null }),
+      initialRequests.length ? [
+        'SINGLE TL PASS (owner model 2026-12-19): author the WHOLE change set in this one pass - first the feature tree with user-perspective check lists and feature documents generated from the approved requirements (Supports line per feature document, FEATURES.md index), then the flat milestone task list claiming every check. No separate feature/dependencies/critic/repair passes exist.',
+        'After planning, commit the planning documents: git add .ariad/docs and commit with a concise planning message, then push if a remote is configured. Never stage .ariad/state.db or runtime state.',
+      ].join('\n\n') : null,
       artPipelineEnabled ? [
         'ART PIPELINE (ENABLED FOR THIS PROJECT)',
         'Artifact production is separated from integration on this project: every artifact need in a feature is extracted into its own ART_TASK with a complete contract, decided now, at planning time - never negotiated at execution time, and never carried as an art field on an ordinary task (the plan validator rejects art.required on any non-ART_TASK, and rejects an incomplete contract).',

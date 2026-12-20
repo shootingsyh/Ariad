@@ -352,7 +352,7 @@ export class V2Scheduler {
     // candidate's own queue+tier group: it never crosses a tier, so an
     // aged milestone cannot jump ahead of feature work (owner,
     // 2026-12-03).
-    const queueRank = candidate => (queueOfTask(candidate.task) === 'issue' ? 0 : 1);
+    const queueRank = () => 0; // single delivery queue (owner 2026-12-19): issue fixes order by tier/aging like all work
     const featureDepths = this.store.featureDepths?.(projectId) ?? null;
     const tierRank = candidate => (candidate.task.taskKind === TASK_KINDS.INTEGRATION_TASK ? 1
       : candidate.task.taskKind === TASK_KINDS.MILESTONE_TASK ? 2 : 0);

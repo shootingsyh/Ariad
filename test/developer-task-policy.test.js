@@ -63,7 +63,7 @@ test('issue-queue developer tasks need no milestone ownership', () => {
   assert.equal(developerTaskPolicyFailure({ taskKind: 'FEATURE_TASK', stage: 'developer', milestoneId: null }), 'DEVELOPER_REQUIRES_MILESTONE');
 });
 
-test('scheduler drains the issue queue before milestone work', async () => {
+test('single delivery queue: issue fixes order by impact like milestone work (owner 2026-12-19)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ariad-issue-prio-'));
   const store = new SQLiteV2Store(join(dir, 'state.db'));
   try {
@@ -79,8 +79,8 @@ test('scheduler drains the issue queue before milestone work', async () => {
     const scheduler = new V2Scheduler({ store, roles, providers, resources: new ResourcePool({}) });
     await scheduler.tick('P-prio');
     assert.equal(starts.length, 2);
-    assert.ok(starts[0].includes('issue-fix'), `issue fix must start first, got: ${starts[0]}`);
-    assert.ok(starts[1].includes('ms-task'), `milestone task must start second, got: ${starts[1]}`);
+    assert.ok(starts[0].includes('ms-task'), `higher-impact milestone task starts first in the single queue, got: ${starts[0]}`);
+    assert.ok(starts[1].includes('issue-fix'), `issue fix still starts in the same tick, got: ${starts[1]}`);
   } finally {
     store.close(); rmSync(dir, { recursive: true, force: true });
   }

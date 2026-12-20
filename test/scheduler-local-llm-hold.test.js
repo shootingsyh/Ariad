@@ -155,9 +155,9 @@ test('an interrupted holder releases the local model and a rival can start', asy
 
     fx.store.createTask(fx.mk('rival', { queue: 'issue', input: { milestoneId: 'A', queue: 'issue' } }));
     const started = await fx.scheduler.tick('p');
-    // With two slots the rival starts first (issue queue outranks) and
-    // the interrupted holder retries alongside it in the second slot.
-    assert.deepEqual(started.started, ['rival', 'holder']);
+    // Single queue (owner 2026-12-19): both start in the two slots,
+    // order by impact/tie-breakers only.
+    assert.deepEqual(new Set(started.started), new Set(['rival', 'holder']));
     assert.deepEqual(new Set(fx.store.getProject('p').localLlmHolderTaskIds), new Set(['rival', 'holder']));
   } finally { fx.store.close(); rmSync(fx.dir, { recursive: true, force: true }); }
 });

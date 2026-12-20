@@ -26,10 +26,9 @@ test('version-planning batches use the simplified flow (owner model 2026-12-19)'
     assert.equal(usesThreePassFlow(req(purpose)), true, purpose);
     const tasks = plannerFlowTasks('batch-1-1', req(purpose));
     const names = tasks.map(t => t.id.replace('planner:batch-1-1:', ''));
-    assert.deepEqual(names, ['features', 'decompose', 'final-validate', 'pm-review']);
+    assert.deepEqual(names, ['decompose', 'final-validate', 'pm-review']);
     const byName = Object.fromEntries(tasks.map(t => [t.id.replace('planner:batch-1-1:', ''), t]));
-    assert.equal(byName['features'].input.purpose, 'PLANNER_FEATURES');
-    assert.deepEqual(byName['decompose'].dependsOn, ['planner:batch-1-1:features']);
+    assert.equal(byName['decompose'].dependsOn, undefined);
     assert.deepEqual(byName['final-validate'].dependsOn, ['planner:batch-1-1:decompose']);
     assert.equal(byName['pm-review'].input.purpose, 'PLANNER_PM_REVIEW');
   }
