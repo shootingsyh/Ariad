@@ -37,6 +37,13 @@ export function normalizeRoleModels(value = {}) {
     if (!model || !model.includes('/')) {
       throw new Error(`role model for ${role} must be an explicit provider/model ref`);
     }
+    // external/<name> binds a role to the fake external provider: the
+    // task parks awaiting an operator submission instead of running a
+    // model session. Only the artist role may be bound that way - every
+    // other role's work must actually execute inside Ariad.
+    if (model.startsWith('external/') && role !== 'artist') {
+      throw new Error(`role model for ${role} must not be an external provider ref: only artist may be bound external/<name>`);
+    }
     if (CLOUD_ONLY_MODEL_ROLES.includes(role) && (model.startsWith('llamacpp/') || model.startsWith('museinference/'))) {
       throw new Error(`role model for ${role} must not be a local (llamacpp/museinference) model: ${role} is pinned to a cloud model because it runs while the local model service is stopped`);
     }

@@ -135,12 +135,16 @@ function systemFailureCount(task) {
 }
 
 export class V2Scheduler {
-  constructor({ store, roles, providers, resources, uxReviewEnabled = false, residency = null }) {
+  constructor({ store, roles, providers, resources, uxReviewEnabled = false, residency = null, externalArt = null }) {
     this.store = store;
     this.roles = roles;
     this.providers = providers;
     this.resources = resources;
     this.residency = residency;
+    // () => boolean: artist bound to the external provider. External
+    // art needs no resident media service, so residency windows never
+    // open for it and local work is never gated by art demand.
+    this.externalArt = externalArt;
     this.residencyIncidents = new Set();
     this.resultExecutor = new RoleResultDispatcher({ store, roles, uxReviewEnabled });
   }
@@ -321,7 +325,7 @@ export class V2Scheduler {
     // taken at open time (owner rule, 2026-12-06). A human-gate
     // delivery pause still holds windows shut.
     let mediaResidency = null;
-    if (this.residency && !adhocOnly && project.artPipeline?.enabled === true) {
+    if (this.residency && !adhocOnly && project.artPipeline?.enabled === true && !this.externalArt?.()) {
       mediaResidency = await this.#manageResidency(projectId, allTasks, localHolders[0] ?? null, {
         mayOpen: !pauseDelivery && deliveryEnabled,
       });

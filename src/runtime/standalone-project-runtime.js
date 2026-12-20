@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 
 import { SQLiteV2Store, isStaleStoreViewError } from '../v2/sqlite-store.js';
 import { VersionedTaskStore } from '../v2/versioned-task-store.js';
@@ -11,6 +12,7 @@ import { ResourcePool, ScopedResourcePool } from '../v2/resource-pool.js';
 import { localLlmCapacity, releaseLocalLlmHold, V2Scheduler } from '../v2/scheduler.js';
 import { V2Supervisor } from '../v2/supervisor.js';
 import { FunctionProvider } from '../v2/function-provider.js';
+import { ExternalProvider, isExternalModelRef } from '../v2/external-provider.js';
 import { createDefaultV2Roles } from '../v2/default-roles.js';
 import { ensureTakeoverReviewState } from '../v2/takeover-gate.js';
 import { applyTaskEvent } from '../v2/state-machine.js';
@@ -144,6 +146,7 @@ export class StandaloneProjectRuntime {
     const providers = new ProviderRegistry();
     providers.register(provider);
     providers.register(new FunctionProvider());
+    providers.register(new ExternalProvider());
     this.providers = providers;
 
     const roleRegistry = new RoleRegistry();
@@ -186,6 +189,7 @@ export class StandaloneProjectRuntime {
       providers,
       resources: this.resources,
       residency: residencyOps,
+      externalArt: () => isExternalModelRef(this.resolveRoleModel('artist')),
     });
     this.supervisor = new V2Supervisor({
       store: this.store,
@@ -442,6 +446,89 @@ export class StandaloneProjectRuntime {
       blockedTaskId: systemDiagnosis ? task.input?.blockedTaskId ?? null : null,
       taskState: updated.state,
     };
+  }
+
+
+  // External queue: tasks parked on the external provider awaiting an
+  // operator submission, plus READY tasks whose stage is bound
+  // external but not yet dispatched. Same shape for any role - the
+  // contract and the latest reviewer rejection ride along when the
+  // task carries them, so the operator can produce without digging
+  // through the store.
+  externalQueue() {
+    const tasks = this.store.listTasksByStates(this.projectId, ['READY', 'WORKING'])
+      .filter(task => task.execution?.provider === 'external'
+        || (task.state === 'READY' && isExternalModelRef(this.resolveRoleModel(task.stage))));
+    return {
+      queue: tasks.map(task => {
+        const rejection = [...(task.history ?? [])].reverse().find(entry =>
+          entry?.type === 'ROLE_RESULT' && entry?.outcome === 'NOT_PASS');
+        return {
+          taskId: task.id,
+          title: task.title ?? null,
+          taskKind: task.taskKind,
+          stage: task.stage,
+          state: task.state,
+          mediaType: task.mediaType ?? task.contract?.mediaType ?? null,
+          contract: task.contract ?? task.input?.contract ?? null,
+          acceptanceCriteria: task.acceptanceCriteria ?? [],
+          execution: task.execution
+            ? { provider: task.execution.provider, attemptId: task.execution.attemptId, startedAt: task.execution.startedAt ?? null }
+            : null,
+          latestRejection: rejection
+            ? { role: rejection.role, summary: rejection.summary ?? '', result: rejection.result ?? null, completedAt: rejection.completedAt ?? null }
+            : null,
+        };
+      }),
+    };
+  }
+
+  // Complete a parked external execution with operator-produced
+  // artifacts. Records the same ROLE_RESULT the supervisor writes for
+  // a provider-terminal completion - same shape, same history, same
+  // result-executor routing to the next stage (art_reviewer for an
+  // ART_TASK) - so submission is not acceptance and no parallel
+  // protocol exists.
+  externalSubmit(taskId, { summary = '', artifacts = [] } = {}) {
+    const task = this.store.getTask(taskId);
+    if (!task || task.projectId !== this.projectId) throw new Error(`unknown task: ${taskId}`);
+    if (task.state !== 'WORKING' || task.execution?.provider !== 'external') {
+      throw new Error(`task ${taskId} is not parked on the external provider (state=${task.state}, provider=${task.execution?.provider ?? 'none'}); wait for dispatch first`);
+    }
+    if (!String(summary).trim()) throw new Error('external-submit requires a summary (include provenance: tool/model/prompt)');
+    if (!Array.isArray(artifacts) || artifacts.length === 0) {
+      throw new Error('external-submit requires at least one --artifact path');
+    }
+    const workspace = resolve(this.project.workspace);
+    const checked = artifacts.map(artifact => {
+      const absolute = resolve(workspace, String(artifact));
+      const rel = relative(workspace, absolute);
+      if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+        throw new Error(`artifact outside project workspace: ${artifact}`);
+      }
+      if (!existsSync(absolute)) throw new Error(`artifact does not exist: ${artifact}`);
+      return rel;
+    });
+    const updated = this.store.appendTaskHistory(task.id, task.version, {
+      type: 'ROLE_RESULT',
+      role: task.stage,
+      outcome: 'PASS',
+      summary: String(summary),
+      keyPoints: [],
+      artifacts: checked,
+      result: {
+        operatorSubmit: true,
+        submittedBy: this.resolveRoleModel(task.stage) ?? 'external',
+        attemptId: task.execution.attemptId ?? null,
+      },
+      executionContext: null,
+      completedAt: new Date().toISOString(),
+    }, applyTaskEvent(task, 'COMPLETE', {
+      execution: null,
+      artifacts: [...(task.artifacts ?? []), ...checked],
+    }));
+    this.resources.release(task.id);
+    return { taskId: updated.id, state: updated.state, stage: updated.stage, artifacts: checked };
   }
 
   status(tasks = null) {

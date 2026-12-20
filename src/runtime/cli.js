@@ -273,7 +273,7 @@ async function runWizardSession(root) {
 }
 
 export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
-  const { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, replanInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, dbFile, upToSeq, unreadOnly } = parse(argv);
+  const { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, replanInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, dbFile, upToSeq, unreadOnly, artTaskId, artSummary, artArtifacts } = parse(argv);
   // Install-level role defaults (ariad config guide / assistant /
   // dashboard) are the create fallback: an operator who configured
   // defaults should not have to repeat them on every create. Explicit
@@ -430,6 +430,21 @@ export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
     if (failures.length) {
       throw new Error(`ROLE_MODEL_VALIDATION_FAILED: ${failures.join('; ')} - fix the model refs (ariad config guide) and retry; project was not created`);
     }
+  }
+  if (scope === 'project' && action === 'external-queue') {
+    if (!name) throw new Error('external-queue requires project name');
+    await ensureAriadDaemon(root);
+    return daemonRequest(root, { action: 'external_queue', name });
+  }
+  if (scope === 'project' && action === 'external-submit') {
+    if (!name || !artTaskId) throw new Error('external-submit requires project name and task id');
+    if (!artSummary?.trim()) throw new Error('external-submit requires --summary <text>');
+    if (!artArtifacts.length) throw new Error('external-submit requires at least one --artifact <path>');
+    await ensureAriadDaemon(root);
+    return daemonRequest(root, {
+      action: 'external_submit', name, taskId: artTaskId,
+      submission: { summary: artSummary, artifacts: artArtifacts },
+    });
   }
   if (scope === 'project' && action === 'decide' && !decision?.trim()) {
     throw new Error('decide requires decision text: ariad project decide <name> <decision>');

@@ -904,10 +904,15 @@ export function createDefaultV2Roles({
     const modelRef = typeof executionMetadata.modelRef === 'string'
       ? executionMetadata.modelRef.trim()
       : '';
+    // An external/<name> artist binding routes to the fake external
+    // provider: the task parks in WORKING awaiting an operator
+    // external-submit, so it requires no local service at all - no media
+    // residency window, no GPU contention with local coding work.
+    const external = modelRef.startsWith('external/');
     return {
-      provider: providerId,
+      provider: external ? 'external' : providerId,
       completionProtocol,
-      resources: [
+      resources: external ? [] : [
         ...((modelRef.startsWith('llamacpp/') || modelRef.startsWith('museinference/')) ? ['local-llm'] : []),
         // An ART_TASK's artist stage produces through the local media
         // stack (ComfyUI / audio bridges): it requires the media

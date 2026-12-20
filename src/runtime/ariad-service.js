@@ -390,6 +390,18 @@ export class AriadService {
     return runtime.store.listIssues(project.id, { states });
   }
 
+  externalQueue(name) {
+    const project = this.manager.status(name);
+    return this.runtimeFor(project).externalQueue();
+  }
+
+  externalSubmit(name, taskId, submission) {
+    const project = this.manager.status(name);
+    const result = this.runtimeFor(project).externalSubmit(taskId, submission);
+    this.wake('external-submit');
+    return result;
+  }
+
   async submitDecision(name, decision) {
     const project = this.manager.status(name);
     const runtime = this.runtimeFor(project);

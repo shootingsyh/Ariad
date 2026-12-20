@@ -134,6 +134,17 @@ export class AriadControlTools {
     return this.service.listIssues(name, states);
   }
 
+  externalQueue(name) {
+    if (!name) throw new Error('project name is required');
+    return this.service.externalQueue(name);
+  }
+
+  externalSubmit(name, taskId, submission) {
+    if (!name) throw new Error('project name is required');
+    if (!taskId) throw new Error('task id is required');
+    return this.service.externalSubmit(name, taskId, submission ?? {});
+  }
+
   decide(name, decision) {
     if (!name) throw new Error('project name is required');
     if (!decision || !String(decision).trim()) throw new Error('decision text is required');
@@ -164,6 +175,8 @@ export class AriadControlTools {
       case 'db_restore': return this.dbRestore(input.name);
       case 'list_issues': return this.listIssues(input.name, input.states ?? null);
       case 'decide': return this.decide(input.name, input.decision);
+      case 'external_queue': return this.externalQueue(input.name);
+      case 'external_submit': return this.externalSubmit(input.name, input.taskId, input.submission);
       default: throw new Error(`unknown Ariad control action: ${action}`);
     }
   }
