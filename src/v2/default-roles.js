@@ -952,6 +952,7 @@ export function createDefaultV2Roles({
           roleModelRef: modelRef,
           roleModels: { [task.stage]: modelRef },
         } : {}),
+        ...(executionMetadata.thinkingLevel ? { thinkingLevel: executionMetadata.thinkingLevel } : {}),
         ...(artPipelineEnabled ? { artPipelineEnabled: true } : {}),
         ...(persistentSessionKey ? { sessionKey: persistentSessionKey } : {}),
         ...extra,

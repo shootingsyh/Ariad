@@ -69,3 +69,40 @@ export function requiredModelRoles({ artistEnabled = true, artPipelineEnabled = 
   const roles = ARIAD_MODEL_ROLES.filter(role => artistEnabled || role !== 'artist');
   return artPipelineEnabled ? [...roles, 'art_reviewer'] : roles;
 }
+
+// Per-role thinking levels (owner, 2026-12-20: developer/reviewer low,
+// everyone else medium). Manifest field roleThinkingLevels overrides
+// per role; the Codex-quota fallback still forces xhigh regardless.
+export const ARIAD_THINKING_LEVELS = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh']);
+export const DEFAULT_ROLE_THINKING_LEVELS = Object.freeze({
+  artist: 'medium',
+  developer: 'low',
+  reviewer: 'low',
+  ux_reviewer: 'low',
+  art_reviewer: 'medium',
+  project_debugger: 'medium',
+  tech_lead: 'medium',
+  pm: 'medium',
+});
+
+export function normalizeRoleThinkingLevels(value = {}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('roleThinkingLevels must be an object');
+  }
+  const allowed = new Set([...ARIAD_MODEL_ROLES, ...OPTIONAL_MODEL_ROLES, 'ux_reviewer']);
+  const result = {};
+  for (const [role, raw] of Object.entries(value)) {
+    if (!allowed.has(role)) throw new Error(`unknown Ariad thinking-level role: ${role}`);
+    const level = String(raw ?? '').trim().toLowerCase();
+    if (!ARIAD_THINKING_LEVELS.includes(level)) {
+      throw new Error(`thinking level for ${role} must be one of ${ARIAD_THINKING_LEVELS.join('/')}`);
+    }
+    result[role] = level;
+  }
+  return result;
+}
+
+export function thinkingLevelForRole(role, overrides = {}) {
+  const normalized = normalizeRoleThinkingLevels(overrides ?? {});
+  return normalized[role] ?? DEFAULT_ROLE_THINKING_LEVELS[role] ?? 'medium';
+}

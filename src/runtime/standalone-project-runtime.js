@@ -36,6 +36,7 @@ export class StandaloneProjectRuntime {
     project,
     provider,
     resolveRoleModel,
+    resolveRoleThinkingLevel = null,
     sharedResources = new ResourcePool({ 'local-llm': localLlmCapacity(), 'local-media': 1 }),
     sourceControl = null,
     executionCapabilities = [],
@@ -58,6 +59,7 @@ export class StandaloneProjectRuntime {
     this.projectId = project.id;
     this.provider = provider;
     this.resolveRoleModel = resolveRoleModel;
+    this.resolveRoleThinkingLevel = resolveRoleThinkingLevel;
     this.codeIntelligence = codeIntelligence;
     this.onStoreFatal = onStoreFatal;
     this.storeFatalThreshold = storeFatalThreshold;
@@ -164,6 +166,9 @@ export class StandaloneProjectRuntime {
       codeIntelligence,
       resolveRoleExecutionMetadata: role => ({
         modelRef: this.resolveRoleModel(role === 'ux_reviewer' ? 'reviewer' : role) ?? null,
+        thinkingLevel: typeof this.resolveRoleThinkingLevel === 'function'
+          ? this.resolveRoleThinkingLevel(role)
+          : null,
       }),
       enqueuePlanning: ({ request }) => {
         this.store.enqueuePlanningRequest({

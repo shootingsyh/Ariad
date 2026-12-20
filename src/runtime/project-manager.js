@@ -1,7 +1,7 @@
 import { mkdirSync, existsSync, readFileSync, writeFileSync, appendFileSync, readdirSync, renameSync, cpSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { normalizeRoleModels, requireCompleteRoleModels, requiredModelRoles } from './role-models.js';
+import { normalizeRoleModels, normalizeRoleThinkingLevels, requireCompleteRoleModels, requiredModelRoles } from './role-models.js';
 import { artistEnabled, inspectProjectSlots } from './plugin-slots.js';
 import { ensureAriadGitignore, ensureWorkspaceGitignore, ensureProjectIgnoreDir } from './workspace-ignore.js';
 import { VersionedStore } from '../v2/versioned-store.js';
@@ -252,6 +252,7 @@ export class AriadProjectManager {
       adopted: manifest.adopted ?? p.adopted ?? false,
       frontdeskBinding,
       roleModels: normalizeRoleModels(manifest.roleModels ?? {}),
+      roleThinkingLevels: normalizeRoleThinkingLevels(manifest.roleThinkingLevels ?? {}),
       uxReview: manifest.uxReview?.enabled === true ? { enabled: true } : { enabled: false },
       artPipeline: manifest.artPipeline?.enabled === true ? { enabled: true } : { enabled: false },
       debug: { holdAfterPlanReview: manifest.debug?.holdAfterPlanReview === true },
@@ -288,6 +289,20 @@ export class AriadProjectManager {
       roleModels: {
         ...(current.roleModels ?? {}),
         ...normalizeRoleModels(roleModels),
+      },
+    });
+  }
+
+  // Per-role thinking levels (manifest roleThinkingLevels); unset
+  // roles fall back to DEFAULT_ROLE_THINKING_LEVELS (developer and
+  // reviewer low, the rest medium - owner, 2026-12-20).
+  setRoleThinkingLevels(name, roleThinkingLevels) {
+    const current = this.status(name);
+    if (current.desiredState !== 'STOPPED') throw new Error('ROLE_THINKING_LEVELS_CONFIGURATION_REQUIRES_STOPPED_PROJECT');
+    return this.writeManifest(name, {
+      roleThinkingLevels: {
+        ...(current.roleThinkingLevels ?? {}),
+        ...normalizeRoleThinkingLevels(roleThinkingLevels),
       },
     });
   }

@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { ARIAD_MODEL_ROLES, normalizeRoleModels } from './role-models.js';
+import { ARIAD_MODEL_ROLES, normalizeRoleModels, normalizeRoleThinkingLevels } from './role-models.js';
 import { ARIAD_PI_SPECIAL_NEEDS } from './pi-runtime-config.js';
 
 export class AriadControlTools {
@@ -57,6 +57,13 @@ export class AriadControlTools {
     const normalized = normalizeRoleModels(roleModels ?? {});
     if (Object.keys(normalized).length === 0) throw new Error('roleModels is required');
     return this.manager.setRoleModels(name, normalized);
+  }
+
+  setRoleThinkingLevels(name, roleThinkingLevels) {
+    if (!name) throw new Error('project name is required');
+    const normalized = normalizeRoleThinkingLevels(roleThinkingLevels ?? {});
+    if (Object.keys(normalized).length === 0) throw new Error('roleThinkingLevels is required');
+    return this.manager.setRoleThinkingLevels(name, normalized);
   }
 
   async create({ name, goal = null, roleModels, sourcePath = null, features = null } = {}) {
@@ -166,6 +173,7 @@ export class AriadControlTools {
       case 'set_art_pipeline': return this.setArtPipeline(input.name, input.artPipeline);
       case 'set_debug_hold': return this.setDebugHold(input.name, input.debugHold);
       case 'set_local_slots': return this.setLocalSlots(input.name, input.localSlots);
+      case 'set_role_thinking_levels': return this.setRoleThinkingLevels(input.name, input.roleThinkingLevels);
       case 'create': return this.create(input);
       case 'plan': return this.plan(input);
       case 'adopt': return this.adopt(input);

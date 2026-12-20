@@ -25,6 +25,7 @@ function usage() {
     '  ariad project {start|resume|pause|soft-stop|stop|status|models|issues|db-capture|db-restore|provision-comfyui} <name> [--projects-root <path>]\n  ariad project analyze <name> <instruction> [--projects-root <path>]\n  ariad project plan <name> <instruction> [--source-path <dir>] [--goal <text>] [--role-models <json>] [--features <json>] [--projects-root <path>]\n  ariad project decide <name> <decision> [--projects-root <path>]\n  ariad project approve-requirements <name> [--projects-root <path>]\n  ariad project approve-ux-design <name> [--projects-root <path>]\n  ariad project issue-open <name> <json> [--projects-root <path>]\n  ariad project debug-restore-requirements <name> [--sha <sha256>] [--discard-planning] [--fresh-store] [--projects-root <path>]',
     '  ariad project set-role-models <name> <json> [--projects-root <path>]',
     '  ariad project set-local-slots <name> <n|none> [--projects-root <path>]',
+    '  ariad project set-role-thinking-levels <name> <json> [--projects-root <path>]',
     '  ariad project interfaces <name> [--id <interface-id>] [--projects-root <path>]',
     '  ariad daemon {start|status|stop|restart} [--projects-root <path>]',
     '  ariad dashboard {start|stop|status} [--port 18793]',
@@ -66,6 +67,7 @@ export function parseCliArgs(argv) {
   let artSummary = null;
   const artArtifacts = [];
   let roleModels = null;
+  let roleThinkingLevels = null;
   let goal = null;
   let sourcePath = null;
   let endpoint = null;
@@ -116,6 +118,10 @@ export function parseCliArgs(argv) {
   if (scope === 'project' && action === 'set-role-models') {
     if (!arguments_.length) throw new Error('set-role-models requires JSON');
     roleModels = JSON.parse(arguments_.shift());
+  }
+  if (scope === 'project' && action === 'set-role-thinking-levels') {
+    if (!arguments_.length) throw new Error('set-role-thinking-levels requires JSON');
+    roleThinkingLevels = JSON.parse(arguments_.shift());
   }
   const rest = arguments_;
   let projectsRoot = defaultProjectsRoot(homedir());
@@ -183,7 +189,7 @@ export function parseCliArgs(argv) {
     if (rest[i] === '--artifact') { if (rest[i+1]) artArtifacts.push(rest[++i]); continue; }
     throw new Error(`unknown argument: ${rest[i]}`);
   }
-  return { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, planInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, upToSeq, unreadOnly, expectedSha256, discardPlanning, freshStore, artTaskId, artSummary, artArtifacts };
+  return { scope, action, name, projectsRoot, roleModels, roleThinkingLevels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, planInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, upToSeq, unreadOnly, expectedSha256, discardPlanning, freshStore, artTaskId, artSummary, artArtifacts };
 }
 
 
@@ -281,7 +287,7 @@ async function runWizardSession(root) {
 }
 
 export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
-  const { scope, action, name, projectsRoot, roleModels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, planInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, upToSeq, unreadOnly, artTaskId, artSummary, artArtifacts } = parseCliArgs(argv);
+  const { scope, action, name, projectsRoot, roleModels, roleThinkingLevels, goal, sourcePath, endpoint, serviceUnit, port, analysisInstruction, planInstruction, decision, issue, interfaceId, providerSpec, providerId, features, slotId, upToSeq, unreadOnly, artTaskId, artSummary, artArtifacts } = parseCliArgs(argv);
   // Install-level role defaults (ariad config guide / assistant /
   // dashboard) are the create fallback: an operator who configured
   // defaults should not have to repeat them on every create. Explicit
@@ -424,6 +430,7 @@ export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
       ...(goal != null ? { goal } : {}),
       ...(sourcePath != null ? { sourcePath } : {}),
       ...(effectiveRoleModels != null ? { roleModels: effectiveRoleModels } : {}),
+      ...(roleThinkingLevels != null ? { roleThinkingLevels } : {}),
       ...(features != null ? { features } : {}),
     });
   }
@@ -463,10 +470,10 @@ export async function runAriadRuntimeCli(argv = process.argv.slice(2)) {
   if (scope === 'project' && action === 'decide' && !decision?.trim()) {
     throw new Error('decide requires decision text: ariad project decide <name> <decision>');
   }
-  if (scope === 'project' && ['start', 'resume', 'pause', 'soft-stop', 'stop', 'status', 'models', 'interfaces', 'set-role-models', 'set-ux-review', 'set-art-pipeline', 'set-debug-hold', 'set-local-slots', 'list', 'create', 'adopt', 'issue-open', 'issues', 'decide', 'db-capture', 'db-restore', 'provision-comfyui'].includes(action)) {
+  if (scope === 'project' && ['start', 'resume', 'pause', 'soft-stop', 'stop', 'status', 'models', 'interfaces', 'set-role-models', 'set-role-thinking-levels', 'set-ux-review', 'set-art-pipeline', 'set-debug-hold', 'set-local-slots', 'list', 'create', 'adopt', 'issue-open', 'issues', 'decide', 'db-capture', 'db-restore', 'provision-comfyui'].includes(action)) {
     if (action !== 'list' && !name) throw new Error('project name required');
-    if (['start', 'resume', 'pause', 'soft-stop', 'stop', 'set-role-models', 'set-ux-review', 'set-art-pipeline', 'set-debug-hold', 'set-local-slots', 'create', 'adopt', 'issue-open', 'decide', 'db-capture', 'db-restore', 'provision-comfyui'].includes(action)) await ensureAriadDaemon(root);
-    const actualAction = action === 'set-ux-review' ? 'set_ux_review' : action === 'set-art-pipeline' ? 'set_art_pipeline' : action === 'set-debug-hold' ? 'set_debug_hold' : action === 'set-local-slots' ? 'set_local_slots' : action === 'set-role-models' ? 'set_role_models' : action === 'soft-stop' ? 'soft_stop' : action === 'issue-open' ? 'open_issue' : action === 'issues' ? 'list_issues' : action === 'db-capture' ? 'db_capture' : action === 'db-restore' ? 'db_restore' : action === 'provision-comfyui' ? 'provision_comfyui' : action;
+    if (['start', 'resume', 'pause', 'soft-stop', 'stop', 'set-role-models', 'set-role-thinking-levels', 'set-ux-review', 'set-art-pipeline', 'set-debug-hold', 'set-local-slots', 'create', 'adopt', 'issue-open', 'decide', 'db-capture', 'db-restore', 'provision-comfyui'].includes(action)) await ensureAriadDaemon(root);
+    const actualAction = action === 'set-ux-review' ? 'set_ux_review' : action === 'set-art-pipeline' ? 'set_art_pipeline' : action === 'set-debug-hold' ? 'set_debug_hold' : action === 'set-local-slots' ? 'set_local_slots' : action === 'set-role-models' ? 'set_role_models' : action === 'set-role-thinking-levels' ? 'set_role_thinking_levels' : action === 'soft-stop' ? 'soft_stop' : action === 'issue-open' ? 'open_issue' : action === 'issues' ? 'list_issues' : action === 'db-capture' ? 'db_capture' : action === 'db-restore' ? 'db_restore' : action === 'provision-comfyui' ? 'provision_comfyui' : action;
     return daemonRequest(root, {
       action: actualAction,
       name,
