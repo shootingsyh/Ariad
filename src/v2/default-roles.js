@@ -263,7 +263,7 @@ export function createDefaultV2Roles({
               },
             };
           }
-          if (task.input?.purpose === 'PLANNER_DECOMPOSE' || task.input?.purpose === 'PLANNER_FEATURES_FUNCTIONAL') {
+          if (task.input?.purpose === 'PLANNER_DECOMPOSE' || task.input?.purpose === 'PLANNER_FEATURES' || task.input?.purpose === 'PLANNER_FEATURES_FUNCTIONAL') {
             const proj = store.getProject?.(task.projectId);
             // Requirements gate (design 2026-10-31): decomposition of a
             // new version starts only from human-approved requirements.

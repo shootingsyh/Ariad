@@ -213,15 +213,15 @@ export function plannerPrompt({ store, project, task, artifactRoot, artPipelineE
     currentDeliveryPlan: currentPlan,
   };
 
-  if (purpose === 'PLANNER_FEATURES_FUNCTIONAL') {
+  if (purpose === 'PLANNER_FEATURES' || purpose === 'PLANNER_FEATURES_FUNCTIONAL') {
     return [
-      'You are the Tech Lead for Ariad, running feature pass 1 of 3: FUNCTIONAL FEATURES.',
-      'The planning work is split into three passes (owner decision, 2026-11-01): this pass authors the functional feature tree and its documents; pass 2 adds the non-functional features; pass 3 refines the interfaces and authors the milestone task tree. A critic reviews each pass, and the PM reviews the complete plan once at the end. Do only this pass.',
+      'You are the Tech Lead for Ariad, running the FEATURE PASS: author the whole feature tree in one pass.',
+      'Owner model (2026-12-19): feature documents are generated from the approved requirements. This pass authors the complete feature tree - functional and genuinely-needed non-functional features together - and its documents. The next pass authors the flat milestone task list. Do only the feature tree in this pass.',
       'Work top-down from the human-approved requirements document (.ariad/docs/REQUIREMENTS.md): the top-level functional features align with the structure of that document, and every lower feature refines exactly one parent feature.',
-      'Refine each functional feature until it is unambiguous: a leaf feature carries behavior clauses at tester-decidable granularity - states, action order, preconditions, and exception and silent-failure behavior.',
+      'Every feature carries a CHECK LIST (checks: [{id, text}] on the contract, mirrored in its document): how the feature is verified, written from the USER perspective, never from the implementation perspective. A leaf feature checks are concrete user-visible scenarios. An integration (parent) feature checks state how its child features work together and how that is verified end to end. A feature is complete exactly when all its checks are done.',
       'SUPPORTS DECLARATIONS (plain text in the documents; there is no separate schema for this): every feature document you write or update (.ariad/docs/features/<nodeId>.md) must carry a Supports line. A root feature names the requirements section or direction it supports (for example: Supports: REQUIREMENTS section 5, Presentation and art). A child feature names the parent feature it supports and refines. A feature that supports nothing is not a feature - do not author one.',
       'Documents move before the database: write or update the feature document and the .ariad/docs/FEATURES.md index entry for every feature you add or change, then land the contract ops with ariad_tree_patch (openDraft, then applyOps).',
-      'Do NOT author or change task-tree entries in this pass, do NOT add non-functional features (infrastructure, environment, build, packaging, compilation, test scaffolding) yet - that is pass 2 - and do NOT refine exportedInterfaces beyond what a contract needs to be structurally valid - interfaces are pass 3.',
+      'Do NOT author or change task-tree entries in this pass. There is no interface layer: do not author exportedInterfaces or interface contracts.',
       'Your submitted result must carry the SUPPORTS ACCOUNTING: one line per feature you added or changed, naming the feature and what it supports, plus the final ariad_tree_patch diff output.',
       buildTechLeadPrompt({ projectContext: context, schema: null }),
     ].filter(Boolean).join('\n\n');

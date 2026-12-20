@@ -21,29 +21,16 @@ import { recordRequirementsApproval } from '../src/v2/project-docs.js';
 
 const req = purpose => [{ id: `r-${purpose}`, request: { purpose }, context: {} }];
 
-test('version-planning batches use the three-pass flow', () => {
+test('version-planning batches use the simplified flow (owner model 2026-12-19)', () => {
   for (const purpose of ['INITIAL_PLAN', 'UPDATE_DELIVERY_PLAN']) {
     assert.equal(usesThreePassFlow(req(purpose)), true, purpose);
     const tasks = plannerFlowTasks('batch-1-1', req(purpose));
     const names = tasks.map(t => t.id.replace('planner:batch-1-1:', ''));
-    assert.deepEqual(names, [
-      'features-functional', 'validate-functional', 'critic-functional', 'repair-functional',
-      'features-nonfunctional', 'validate-nonfunctional', 'critic-nonfunctional', 'repair-nonfunctional',
-      'decompose', 'dependencies',
-      'validate-1', 'critic-1', 'repair-1',
-      'validate-2', 'critic-2', 'repair-2',
-      'validate-3', 'critic-3', 'repair-3',
-      'final-validate', 'pm-review',
-    ]);
+    assert.deepEqual(names, ['features', 'decompose', 'final-validate', 'pm-review']);
     const byName = Object.fromEntries(tasks.map(t => [t.id.replace('planner:batch-1-1:', ''), t]));
-    assert.equal(byName['features-functional'].input.purpose, 'PLANNER_FEATURES_FUNCTIONAL');
-    assert.equal(byName['features-functional'].input.phase, 'functional');
-    assert.equal(byName['validate-functional'].input.purpose, 'PLANNER_VALIDATE_FEATURES');
-    assert.equal(byName['critic-nonfunctional'].input.purpose, 'PLANNER_CRITIC_FEATURES');
-    assert.equal(byName['critic-nonfunctional'].input.phase, 'nonfunctional');
-    assert.deepEqual(byName['features-nonfunctional'].dependsOn, ['planner:batch-1-1:repair-functional']);
-    assert.deepEqual(byName['decompose'].dependsOn, ['planner:batch-1-1:repair-nonfunctional']);
-    assert.equal(byName['decompose'].input.threePass, true);
+    assert.equal(byName['features'].input.purpose, 'PLANNER_FEATURES');
+    assert.deepEqual(byName['decompose'].dependsOn, ['planner:batch-1-1:features']);
+    assert.deepEqual(byName['final-validate'].dependsOn, ['planner:batch-1-1:decompose']);
     assert.equal(byName['pm-review'].input.purpose, 'PLANNER_PM_REVIEW');
   }
 });
@@ -52,10 +39,10 @@ test('non-version batches keep the single-pass flow', () => {
   for (const purpose of ['TRIAGE_AND_ASSIGN_ISSUE', 'PM_PLAN_REVISION', 'REPLAN_TASK', 'PRODUCT_DECISION_REPLAN']) {
     assert.equal(usesThreePassFlow(req(purpose)), false, purpose);
     const tasks = plannerFlowTasks('batch-3-3', req(purpose));
-    assert.equal(tasks.length, 13, purpose);
+    assert.equal(tasks.length, 2, purpose);
     assert.equal(tasks[0].id, 'planner:batch-3-3:decompose');
     assert.equal(tasks[0].dependsOn, undefined);
-    assert.equal(tasks[0].input.threePass, undefined);
+    assert.equal(tasks[1].input.purpose, 'PLANNER_FINAL_VALIDATE');
   }
   const authoring = plannerFlowTasks('batch-r', [{ id: 'x', request: { purpose: 'REQUIREMENTS_AUTHORING' }, context: {} }]);
   assert.equal(authoring.length, 1);
@@ -147,8 +134,9 @@ test('phase validator blocks a changed feature without its document, then passes
 test('feature pass prompts carry the split, the Supports rule and the accounting', () => {
   const store = { listPlanningRequests: () => [], listTasks: () => [], listAllTasks: () => [], listTasksByStates: () => [], listTasksByFlow: () => [], listTasksByScope: () => []};
   const project = { id: 'P', spec: 'spec', mode: 'NEW' };
-  const functional = plannerPrompt({ store, project, artifactRoot: '/tmp', task: { id: 't1', projectId: 'P', input: { purpose: 'PLANNER_FEATURES_FUNCTIONAL', phase: 'functional', requests: [] } } });
-  assert.match(functional, /feature pass 1 of 3/);
+  const functional = plannerPrompt({ store, project, artifactRoot: '/tmp', task: { id: 't1', projectId: 'P', input: { purpose: 'PLANNER_FEATURES', requests: [] } } });
+  assert.match(functional, /FEATURE PASS/);
+  assert.match(functional, /CHECK LIST/);
   assert.match(functional, /Supports line/);
   assert.match(functional, /SUPPORTS ACCOUNTING/);
   assert.match(functional, /no separate schema/);

@@ -4,30 +4,32 @@ function taskId(batchId, name) {
   return `planner:${batchId}:${name}`;
 }
 
-// Three-pass feature pipeline (owner decision, 2026-11-01): a version
-// planning batch no longer authors the feature tree, the interfaces and
-// the task tree in one Tech Lead pass. The work is split into three
-// passes, each closed by the deterministic validator and the critic
-// (there is deliberately no intermediate PM gate); the PM reviews the
-// complete plan once, at the end:
-//   pass 1 PLANNER_FEATURES_FUNCTIONAL    - functional features + docs
-//   pass 2 PLANNER_FEATURES_NONFUNCTIONAL - non-functional features + docs
-//   pass 3 PLANNER_DECOMPOSE              - interfaces + milestone tasks
-// Every other batch purpose (triage, task replan, PM revision loops)
-// keeps the single-pass flow below.
-export const THREE_PASS_REQUEST_PURPOSES = ['INITIAL_PLAN', 'UPDATE_DELIVERY_PLAN'];
+// Simplified planning flow (owner model, 2026-12-19): the Tech Lead
+// produces the whole change set in one pass - feature tree delta (when
+// the change is a requirements change) plus the flat milestone task
+// list with dependencies - and ONE deterministic validation gate
+// (check coverage, dependency acyclicity, structural rules) decides
+// promotion. The old decompose -> dependencies -> validate -> critic
+// -> repair x3 loop is gone: it cost more planning sessions than the
+// work it planned. PM review remains only where requirements change:
+// initial/update plans (PM reviews the complete plan once) and local
+// replans (PM settles the requirements side first, classifying the
+// change as requirements vs implementation; a pure implementation
+// change then only edits the current milestone task list and never
+// touches the feature tree).
+export const FEATURE_PASS_REQUEST_PURPOSES = ['INITIAL_PLAN', 'UPDATE_DELIVERY_PLAN'];
+// Back-compat alias for callers that still name the old three-pass flow.
+export const THREE_PASS_REQUEST_PURPOSES = FEATURE_PASS_REQUEST_PURPOSES;
 
-export function usesThreePassFlow(requests) {
-  return (requests ?? []).some(item => THREE_PASS_REQUEST_PURPOSES.includes(item?.request?.purpose));
+export function usesFeaturePassFlow(requests) {
+  return (requests ?? []).some(item => FEATURE_PASS_REQUEST_PURPOSES.includes(item?.request?.purpose));
 }
+export const usesThreePassFlow = usesFeaturePassFlow;
 
 export function plannerFlowTasks(batchId, requests) {
   // Requirements-first flow (design 2026-10-31): a versioned iteration
   // whose requirements document is not yet human-approved starts with
-  // a single PM authoring task, not a decomposition. The PM writes or
-  // revises .ariad/docs/REQUIREMENTS.md and escalates for human
-  // approval; the follow-on INITIAL_PLAN request is enqueued when
-  // that stage completes (see the PM transition in default-roles).
+  // a single PM authoring task, not a decomposition.
   if (requests.length === 1 && requests[0]?.request?.purpose === 'REQUIREMENTS_AUTHORING') {
     return [
       { id: taskId(batchId, 'requirements'), stage: 'pm', input: {
@@ -38,222 +40,82 @@ export function plannerFlowTasks(batchId, requests) {
   }
 
   const ids = {
-    decompose: taskId(batchId, 'decompose'),
+    features: taskId(batchId, 'features'),
     requirementsDelta: taskId(batchId, 'requirements-delta'),
-    dependencies: taskId(batchId, 'dependencies'),
-    featuresFunctional: taskId(batchId, 'features-functional'),
-    validateFunctional: taskId(batchId, 'validate-functional'),
-    criticFunctional: taskId(batchId, 'critic-functional'),
-    repairFunctional: taskId(batchId, 'repair-functional'),
-    featuresNonfunctional: taskId(batchId, 'features-nonfunctional'),
-    validateNonfunctional: taskId(batchId, 'validate-nonfunctional'),
-    criticNonfunctional: taskId(batchId, 'critic-nonfunctional'),
-    repairNonfunctional: taskId(batchId, 'repair-nonfunctional'),
-    validate1: taskId(batchId, 'validate-1'),
-    critic1: taskId(batchId, 'critic-1'),
-    repair1: taskId(batchId, 'repair-1'),
-    validate2: taskId(batchId, 'validate-2'),
-    critic2: taskId(batchId, 'critic-2'),
-    repair2: taskId(batchId, 'repair-2'),
-    validate3: taskId(batchId, 'validate-3'),
-    critic3: taskId(batchId, 'critic-3'),
-    repair3: taskId(batchId, 'repair-3'),
+    decompose: taskId(batchId, 'decompose'),
     finalValidate: taskId(batchId, 'final-validate'),
     pmReview: taskId(batchId, 'pm-review'),
   };
-
   const common = { input: { planningBatchId: batchId } };
-
-  const threePass = usesThreePassFlow(requests);
-  const featurePassTasks = !threePass ? [] : [
-    {
-      id: ids.featuresFunctional,
-      stage: 'tech_lead',
-      ...common,
-      input: {
-        ...common.input,
-        purpose: 'PLANNER_FEATURES_FUNCTIONAL',
-        phase: 'functional',
-        requests: structuredClone(requests),
-      },
-    },
-    {
-      id: ids.validateFunctional,
-      stage: 'plan_validator',
-      dependsOn: [ids.featuresFunctional],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_VALIDATE_FEATURES', phase: 'functional' },
-    },
-    {
-      id: ids.criticFunctional,
-      stage: 'tech_lead_critic',
-      dependsOn: [ids.validateFunctional],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_CRITIC_FEATURES', phase: 'functional' },
-    },
-    {
-      id: ids.repairFunctional,
-      stage: 'tech_lead',
-      dependsOn: [ids.criticFunctional],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_REPAIR_FEATURES', phase: 'functional' },
-    },
-    {
-      id: ids.featuresNonfunctional,
-      stage: 'tech_lead',
-      dependsOn: [ids.repairFunctional],
-      ...common,
-      input: {
-        ...common.input,
-        purpose: 'PLANNER_FEATURES_NONFUNCTIONAL',
-        phase: 'nonfunctional',
-        requests: structuredClone(requests),
-      },
-    },
-    {
-      id: ids.validateNonfunctional,
-      stage: 'plan_validator',
-      dependsOn: [ids.featuresNonfunctional],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_VALIDATE_FEATURES', phase: 'nonfunctional' },
-    },
-    {
-      id: ids.criticNonfunctional,
-      stage: 'tech_lead_critic',
-      dependsOn: [ids.validateNonfunctional],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_CRITIC_FEATURES', phase: 'nonfunctional' },
-    },
-    {
-      id: ids.repairNonfunctional,
-      stage: 'tech_lead',
-      dependsOn: [ids.criticNonfunctional],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_REPAIR_FEATURES', phase: 'nonfunctional' },
-    },
-  ];
-
-  // Local replan (owner decision, 2026-11-02): when a batch carries an
-  // owner decision, the PM settles the requirements side FIRST - revising
-  // REQUIREMENTS.md and obtaining the owner's approval when the decision
-  // mandates a wording change. Decomposition depends on that task, so the
-  // Tech Lead only ever plans from requirements in their approved form.
+  const featurePass = usesFeaturePassFlow(requests);
   const hasLocalReplan = requests.some(item => item?.request?.purpose === 'LOCAL_REPLAN');
-  const requirementsGateTasks = hasLocalReplan ? [{
-    id: ids.requirementsDelta,
-    stage: 'pm',
+
+  const tasks = [];
+  if (featurePass) {
+    // One TL pass authors the whole feature tree (functional and
+    // non-functional together) with each feature's user-perspective
+    // check list, generated from the approved requirements.
+    tasks.push({
+      id: ids.features,
+      stage: 'tech_lead',
+      ...common,
+      input: {
+        ...common.input,
+        purpose: 'PLANNER_FEATURES',
+        requests: structuredClone(requests),
+      },
+    });
+  }
+  if (hasLocalReplan) {
+    // PM first: classify requirements vs implementation change and
+    // settle any requirements wording (with human approval) before
+    // the Tech Lead plans from it.
+    tasks.push({
+      id: ids.requirementsDelta,
+      stage: 'pm',
+      ...common,
+      input: {
+        ...common.input,
+        purpose: 'LOCAL_REPLAN_REQUIREMENTS',
+        requests: structuredClone(requests),
+      },
+    });
+  }
+  const decomposeDependsOn = [
+    ...(featurePass ? [ids.features] : []),
+    ...(hasLocalReplan ? [ids.requirementsDelta] : []),
+  ];
+  tasks.push({
+    id: ids.decompose,
+    stage: 'tech_lead',
+    ...(decomposeDependsOn.length ? { dependsOn: decomposeDependsOn } : {}),
     ...common,
     input: {
       ...common.input,
-      purpose: 'LOCAL_REPLAN_REQUIREMENTS',
+      purpose: 'PLANNER_DECOMPOSE',
       requests: structuredClone(requests),
     },
-  }] : [];
-  const decomposeDependsOn = [
-    ...(threePass ? [ids.repairNonfunctional] : []),
-    ...(hasLocalReplan ? [ids.requirementsDelta] : []),
-  ];
-
-  return [
-    ...featurePassTasks,
-    ...requirementsGateTasks,
-    {
-      id: ids.decompose,
-      stage: 'tech_lead',
-      ...(decomposeDependsOn.length ? { dependsOn: decomposeDependsOn } : {}),
-      ...common,
-      input: {
-        ...common.input,
-        purpose: 'PLANNER_DECOMPOSE',
-        ...(threePass ? { threePass: true } : {}),
-        requests: structuredClone(requests),
-      },
-    },
-    {
-      id: ids.dependencies,
-      stage: 'tech_lead',
-      dependsOn: [ids.decompose],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_DEPENDENCIES' },
-    },
-    {
-      id: ids.validate1,
-      stage: 'plan_validator',
-      dependsOn: [ids.dependencies],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_VALIDATE', round: 1 },
-    },
-    {
-      id: ids.critic1,
-      stage: 'tech_lead_critic',
-      dependsOn: [ids.validate1],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_CRITIC', round: 1 },
-    },
-    {
-      id: ids.repair1,
-      stage: 'tech_lead',
-      dependsOn: [ids.critic1],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_REPAIR', round: 1 },
-    },
-    {
-      id: ids.validate2,
-      stage: 'plan_validator',
-      dependsOn: [ids.repair1],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_VALIDATE', round: 2 },
-    },
-    {
-      id: ids.critic2,
-      stage: 'tech_lead_critic',
-      dependsOn: [ids.validate2],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_CRITIC', round: 2 },
-    },
-    {
-      id: ids.repair2,
-      stage: 'tech_lead',
-      dependsOn: [ids.critic2],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_REPAIR', round: 2 },
-    },
-    {
-      id: ids.validate3,
-      stage: 'plan_validator',
-      dependsOn: [ids.repair2],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_VALIDATE', round: 3 },
-    },
-    {
-      id: ids.critic3,
-      stage: 'tech_lead_critic',
-      dependsOn: [ids.validate3],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_CRITIC', round: 3 },
-    },
-    {
-      id: ids.repair3,
-      stage: 'tech_lead',
-      dependsOn: [ids.critic3],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_REPAIR', round: 3 },
-    },
-    {
-      id: ids.finalValidate,
-      stage: 'plan_validator',
-      dependsOn: [ids.repair3],
-      ...common,
-      input: { ...common.input, purpose: 'PLANNER_FINAL_VALIDATE' },
-    },
-    {
+  });
+  // The single deterministic gate. On failure the validator routes
+  // back to the Tech Lead with the exact errors (gate repair return),
+  // bounded by the usual escalation machinery - no critic rounds.
+  tasks.push({
+    id: ids.finalValidate,
+    stage: 'plan_validator',
+    dependsOn: [ids.decompose],
+    ...common,
+    input: { ...common.input, purpose: 'PLANNER_FINAL_VALIDATE' },
+  });
+  if (featurePass) {
+    tasks.push({
       id: ids.pmReview,
       stage: 'pm',
       dependsOn: [ids.finalValidate],
       ...common,
       input: { ...common.input, purpose: 'PLANNER_PM_REVIEW' },
-    },
-  ];
+    });
+  }
+  return tasks;
 }
 
 export function createNextPlanningBatch({ store, projectId }) {
@@ -286,9 +148,6 @@ export function createNextPlanningBatch({ store, projectId }) {
 }
 
 export function isPlannerTask(task) {
-  // A planner task is a PLANNING-kind task belonging to a planner batch.
-  // Other PLANNING-kind tasks (debug flows, ad-hoc control flows) are
-  // ordinary control tasks for scheduling purposes.
   return task?.taskKind === TASK_KINDS.PLANNING
     && typeof task.flowId === 'string'
     && task.flowId.startsWith('planner:');

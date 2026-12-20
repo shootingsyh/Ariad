@@ -90,7 +90,8 @@ test('a LOCAL_REPLAN batch uses the single-pass planner flow and is claimed like
   assert.ok(decompose);
   assert.deepEqual(decompose.dependsOn, [tasks[0].id]);
   assert.ok(tasks.every(t => !String(t.input?.purpose ?? '').startsWith('PLANNER_FEATURES')));
-  assert.ok(tasks.some(t => t.input?.purpose === 'PLANNER_PM_REVIEW'));
+  assert.equal(tasks.length, 3);
+  assert.ok(!tasks.some(t => t.input?.purpose === 'PLANNER_PM_REVIEW'), 'pm-review only for requirements-change plans; PM already gated the delta');
 
   const dir = mkdtempSync(join(tmpdir(), 'ariad-local-replan-batch-'));
   const store = new SQLiteV2Store(join(dir, 'state.db'));
