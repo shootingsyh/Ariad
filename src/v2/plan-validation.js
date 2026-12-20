@@ -36,7 +36,7 @@ function validateFeaturePhase({ store, task, validatorProject }) {
     if (!contracts.length) {
       return fail('FEATURE_DRAFT_EMPTY: the open DB draft contains no feature contracts - author the feature tree into it with ariad_tree_patch applyOps before validation', 'FEATURE_DRAFT_EMPTY');
     }
-    const allErrors = draftStore.validateVersion(draft.version);
+    const { errors: allErrors, inherited: inheritedErrors } = draftStore.newVersionErrors(draft.version);
     const isContractError = e => e.startsWith('contract ') || e.includes('feature tree cycle');
     const contractErrors = allErrors.filter(isContractError);
     if (contractErrors.length) {
@@ -63,6 +63,7 @@ function validateFeaturePhase({ store, task, validatorProject }) {
           contractCount: contracts.length,
           taskCount: draftStore.listSpecTasks(draft.version).length,
           taskErrorsDeferredToTaskPass: allErrors.filter(e => !isContractError(e)),
+          legacyInheritedErrors: inheritedErrors,
         },
         error: null,
         errorCode: null,
@@ -113,7 +114,7 @@ export function validatePlanDraft({ store, task, project: validatorProject, uxRe
         result: { valid: false, plan: null, error: 'DRAFT_EMPTY: the open DB draft contains no tasks - author the tree into it with ariad_tree_patch applyOps before validation', errorCode: 'DRAFT_EMPTY' },
       };
     }
-    const draftErrors = draftStore.validateVersion(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled, requireCheckCoverage: true });
+    const { errors: draftErrors, inherited: legacyInheritedErrors } = draftStore.newVersionErrors(draft.version, { requireUxDecision: uxReviewEnabled, requireArtContracts: artPipelineEnabled, requireCheckCoverage: true });
     // Takeover provenance gate (owner, 2026-12-19): a tree built on
     // the takeover path must say where every check came from, in the
     // diff itself. An unmarked check would read as required behavior
@@ -204,7 +205,7 @@ export function validatePlanDraft({ store, task, project: validatorProject, uxRe
     const planDiff = draftStore.diffDraft();
     return {
       outcome: 'PASS',
-      result: { valid: true, plan: { source: 'db-draft', version: draft.version, taskCount: draftTasks.length, diffHash: planDiff.diffHash }, error: null, errorCode: null },
+      result: { valid: true, plan: { source: 'db-draft', version: draft.version, taskCount: draftTasks.length, diffHash: planDiff.diffHash, legacyInheritedErrors }, error: null, errorCode: null },
     };
   } finally {
     draftStore.close();

@@ -777,6 +777,27 @@ export class VersionedStore {
     return errors;
   }
 
+  // Legacy inheritance (2026-12-20): a draft seeded from a prod
+  // version that predates the current data model (SRPG: 37 features
+  // without checks, nested milestones) inherits validation errors
+  // the draft did not introduce. Hard-failing on inherited errors
+  // made migration impossible: applyTreeOps rolled back every
+  // partial repair, so the TL had to fix the whole legacy tree in
+  // one ops batch (batch-857 TL_VALIDATION_EXHAUSTED). Errors that
+  // already exist verbatim in the base version are inherited
+  // advisories; only NEW errors block. Migration can then land in
+  // batches, each batch shrinking the inherited set.
+  newVersionErrors(version, opts = {}) {
+    const errors = this.validateVersion(version, opts);
+    const base = this.#versionRow(version)?.base_version;
+    if (base == null || !errors.length) return { errors, inherited: [] };
+    const baseErrors = new Set(this.validateVersion(base, opts));
+    return {
+      errors: errors.filter(e => !baseErrors.has(e)),
+      inherited: errors.filter(e => baseErrors.has(e)),
+    };
+  }
+
   applyTreeOps(ops) {
     const draft = this.getOpenDraft();
     if (!draft) fail('NO_OPEN_DRAFT', 'no draft version is open');
@@ -847,11 +868,11 @@ export class VersionedStore {
           fail('BAD_OP', `${at}: unknown op ${op.op}`);
         }
       });
-      const errors = this.validateVersion(version);
+      const { errors, inherited } = this.newVersionErrors(version);
       if (errors.length) fail('TREE_VALIDATION_FAILED', `draft version ${version} failed validation`, errors);
       this.db.exec('COMMIT');
+      return { draftVersion: version, applied: ops.length, inheritedErrors: inherited };
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
-    return { draftVersion: version, applied: ops.length };
   }
 
   diffDraft() {
@@ -971,6 +992,40 @@ export class VersionedStore {
     return true;
   }
 
+  // Legacy flatten adoption (2026-12-20): flattening a pre-model
+  // nested tree necessarily reparents protected DONE tasks, and
+  // parentId is in the gate signature - so even a perfect migration
+  // diff could never promote (SRPG batch-857: 2 nested protected
+  // DONE tasks). A parentId-only move OUT of legacy-invalid nesting
+  // (parent not a milestone, or milestone under milestone) to a
+  // milestone or top level is metadata migration, not a rewrite of
+  // executed work. checkIds may only grow (claiming newly added
+  // legacy checks); every other signature field must match prod.
+  #isLegacyFlattenAdoption(draftVersion, prodSpec, draftSpec) {
+    if (!prodSpec || !draftSpec) return false;
+    const sameList = (a, b) => {
+      const xs = [...(a ?? [])].sort(); const ys = [...(b ?? [])].sort();
+      return xs.length === ys.length && xs.every((x, i) => x === ys[i]);
+    };
+    if ((draftSpec.executionMode ?? null) !== (prodSpec.executionMode ?? null)) return false;
+    if (!sameList(draftSpec.dependsOn, prodSpec.dependsOn)) return false;
+    const prodChecks = new Set(prodSpec.checkIds ?? []);
+    if (![...prodChecks].every(c => (draftSpec.checkIds ?? []).includes(c))) return false;
+    const oldParentId = prodSpec.parentId ?? null;
+    const newParentId = draftSpec.parentId ?? null;
+    if (oldParentId === newParentId) return true; // checkIds-growth only
+    if (!oldParentId) return false;
+    const prod = this.getProdVersion();
+    const oldParent = prod == null ? null : this.getSpecTask(prod, oldParentId);
+    if (!oldParent) return false;
+    const legacyNested = oldParent.taskKind !== 'MILESTONE_TASK'
+      || prodSpec.taskKind === 'MILESTONE_TASK';
+    if (!legacyNested) return false;
+    if (newParentId == null) return true;
+    const newParent = this.getSpecTask(draftVersion, newParentId);
+    return !!newParent && newParent.taskKind === 'MILESTONE_TASK' && !newParent.retirement;
+  }
+
   promotionBlockers(draftVersion) {
     const prod = this.getProdVersion();
     const blockers = [];
@@ -1008,7 +1063,7 @@ export class VersionedStore {
           : started
             ? { id: ex.id, state, reason: 'removed', code: 'PROMOTION_REMOVES_STARTED_TASK', message: `draft removes ${state} task ${ex.id} with executed stages in its history` }
             : { id: ex.id, state, reason: 'removed', code: 'UNIFIED_TASK_DELIVERY_IN_FLIGHT', message: `draft touches in-flight task ${ex.id}; promotion defers` });
-      } else if (prodSpec && gateSignature(draftSpec) !== gateSignature(prodSpec) && !this.#isRetireAdoption(draftVersion, prodSpec, draftSpec)) {
+      } else if (prodSpec && gateSignature(draftSpec) !== gateSignature(prodSpec) && !this.#isRetireAdoption(draftVersion, prodSpec, draftSpec) && !this.#isLegacyFlattenAdoption(draftVersion, prodSpec, draftSpec)) {
         blockers.push(frozen
           ? { id: ex.id, state, reason: 'gate-signature-changed', code: state === 'DONE' ? 'REVISE_COMPLETED_TASK' : 'REVISE_BLOCKED_TASK', message: `draft changes the gate signature of ${state} task ${ex.id}` }
           : started
@@ -1022,7 +1077,7 @@ export class VersionedStore {
   promoteDraft({ approvedBy = null } = {}) {
     const draft = this.getOpenDraft();
     if (!draft) fail('NO_OPEN_DRAFT', 'no draft version is open');
-    const errors = this.validateVersion(draft.version);
+    const { errors } = this.newVersionErrors(draft.version);
     if (errors.length) fail('TREE_VALIDATION_FAILED', `draft version ${draft.version} failed validation`, errors);
     // Promotion guards: executed work is never silently rewritten or
     // dropped. ALL blockers are reported at once - reporting only the
