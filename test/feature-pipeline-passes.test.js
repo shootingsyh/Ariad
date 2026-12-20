@@ -36,7 +36,7 @@ test('version-planning batches use the simplified flow (owner model 2026-12-19)'
 });
 
 test('non-version batches keep the single-pass flow', () => {
-  for (const purpose of ['TRIAGE_AND_ASSIGN_ISSUE', 'PM_PLAN_REVISION', 'REPLAN_TASK', 'PRODUCT_DECISION_REPLAN']) {
+  for (const purpose of ['TRIAGE_AND_ASSIGN_ISSUE', 'REPLAN_TASK', 'PRODUCT_DECISION_REPLAN']) {
     assert.equal(usesThreePassFlow(req(purpose)), false, purpose);
     const tasks = plannerFlowTasks('batch-3-3', req(purpose));
     assert.equal(tasks.length, 2, purpose);
@@ -44,6 +44,10 @@ test('non-version batches keep the single-pass flow', () => {
     assert.equal(tasks[0].dependsOn, undefined);
     assert.equal(tasks[1].input.purpose, 'PLANNER_FINAL_VALIDATE');
   }
+  // PM revision batches must close with pm-review or the revised draft
+  // validates but never promotes (wordcount experiment 2026-12-19).
+  const revision = plannerFlowTasks('batch-3-3', req('PM_PLAN_REVISION'));
+  assert.deepEqual(revision.map(t => t.id.replace('planner:batch-3-3:', '')), ['decompose', 'final-validate', 'pm-review']);
   const authoring = plannerFlowTasks('batch-r', [{ id: 'x', request: { purpose: 'REQUIREMENTS_AUTHORING' }, context: {} }]);
   assert.equal(authoring.length, 1);
   assert.equal(authoring[0].input.purpose, 'REQUIREMENTS_AUTHORING');

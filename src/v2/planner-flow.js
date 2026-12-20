@@ -106,7 +106,10 @@ export function plannerFlowTasks(batchId, requests) {
     ...common,
     input: { ...common.input, purpose: 'PLANNER_FINAL_VALIDATE' },
   });
-  if (featurePass) {
+  // PM review also closes a PM-revision batch: without it the revised
+  // draft validates but never promotes (wordcount experiment 2026-12-19).
+  const isPmRevision = requests.some(item => item?.request?.purpose === 'PM_PLAN_REVISION');
+  if (featurePass || isPmRevision) {
     tasks.push({
       id: ids.pmReview,
       stage: 'pm',
