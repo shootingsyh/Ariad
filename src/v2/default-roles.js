@@ -1655,12 +1655,12 @@ export function createDefaultV2Roles({
           const humanDecision = [...(task.history ?? [])].reverse()
             .find(entry => entry?.type === 'HUMAN_DECISION') ?? null;
           const prompt = [
-            'You are Ariad\'s PM handling the requirements side of a LOCAL REPLAN. This task runs before any decomposition: planning for this batch proceeds only from requirements that stand in their final, human-approved form.',
+            'You are Ariad\'s PM handling the requirements side of a LOCAL REPLAN. Classify the batch first: a REQUIREMENTS change (product behavior changes - feature tree and checks will move) or a pure IMPLEMENTATION change (same behavior, only the current milestone task list moves). State the classification in your result (result.replanKind). Planning proceeds only from requirements that stand in their final, human-approved form.',
             'Judge from the payload (requests, requirementsStatus, humanDecision), not from memory of earlier sessions: this session is shared across tasks, and the payload is the current record.',
             'Read the project-owner decisions in the payload requests. Decide whether any of them mandates a change to the wording of .ariad/docs/REQUIREMENTS.md.',
             'If one does: revise the document in place with the smallest edit that carries the decision - keep its structure and every settled statement that still stands, and keep the document high-level. Then submit NEEDS_HUMAN with result.questions asking the human to review the edited .ariad/docs/REQUIREMENTS.md and approve it (ariad project approve-requirements ' + project.id + '). Never submit PLAN_ACCEPTED for a wording change the human has not yet approved.',
             'If the task history already contains a HUMAN_DECISION and the payload\'s requirementsStatus shows the document approved, submit PLAN_ACCEPTED to release decomposition.',
-            'If no decision in the batch mandates a requirements wording change, submit PLAN_ACCEPTED with result.noRequirementsChange=true.',
+            'If no decision in the batch mandates a requirements wording change, submit PLAN_ACCEPTED with result.noRequirementsChange=true and result.replanKind set to requirements or implementation as classified.',
             'Do not decompose, do not author or edit plan tasks, and do not edit any document other than .ariad/docs/REQUIREMENTS.md in this task.',
             JSON.stringify({
               project: { id: project.id, mode: project.mode ?? 'NEW', workspace: project.workspace },
