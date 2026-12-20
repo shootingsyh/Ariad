@@ -184,8 +184,8 @@ function localProviderDefinition(provider, { llamaCppBaseUrl, museInferenceBaseU
       // natively, so Pi thinking levels pass through unmapped (minimal
       // rounds up to low).
       thinkingLevelMap: { minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
-      // Matches `muse-inference serve --context 262144`.
-      contextWindow: 262144,
+      // Matches `muse-inference serve --context 131072`.
+      contextWindow: 131072,
     };
   }
   return {

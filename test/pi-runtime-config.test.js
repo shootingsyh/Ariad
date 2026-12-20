@@ -242,7 +242,7 @@ test('Ariad generates local muse-inference provider configuration from role mode
     { minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
     'muse-inference accepts medium natively; Pi levels pass through unmapped',
   );
-  assert.equal(config.providers.museinference.models[0].contextWindow, 262144);
+  assert.equal(config.providers.museinference.models[0].contextWindow, 131072);
   assert.deepEqual(
     config.providers.museinference.models.map(model => model.id),
     ['glimmer_1_5'],
